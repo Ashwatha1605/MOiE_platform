@@ -10,6 +10,7 @@ import {
   MessageSquare,
   PanelLeft,
   Pencil,
+  Rocket,
   Search,
   ShieldCheck,
   Sparkles,
@@ -20,151 +21,159 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "../api/client";
+import AICore from "../ui/AICore";
 
 const PROMPT_CARDS = {
   career: [
-    {
-      icon: Target,
-      title: "Plan this week's focus",
-      text: "What should I focus on this week based on my COE Hub tasks?",
-    },
-    {
-      icon: Zap,
-      title: "Close my top skill gap",
-      text: "How can I close my top skill gap faster with my current sprint work?",
-    },
-    {
-      icon: Compass,
-      title: "Unblock & sharpen QA craft",
-      text: "Summarize my recent blockers and suggest a focused 30-min drill.",
-    },
-    {
-      icon: BookOpen,
-      title: "Next iTransform step",
-      text: "Which iTransform course or lab should I tackle next and why?",
-    },
+    { icon: Target, title: "Plan this week's focus", text: "What should I focus on this week based on my COE Hub tasks?" },
+    { icon: Zap, title: "Close my top skill gap", text: "How can I close my top skill gap faster with my current sprint work?" },
+    { icon: Compass, title: "Unblock & sharpen QA craft", text: "Summarize my recent blockers and suggest a focused 30-min drill." },
+    { icon: BookOpen, title: "Next iTransform step", text: "Which iTransform course or lab should I tackle next and why?" },
   ],
   personal: [
-    {
-      icon: Sparkles,
-      title: "Build a skincare routine",
-      text: "I want to build a skincare routine — suggest courses, products, goals, and daily tasks.",
-    },
-    {
-      icon: Zap,
-      title: "Develop my gaming skill",
-      text: "I want to develop my competitive gaming skill — recommend courses, gear, goals, and practice tasks.",
-    },
-    {
-      icon: Target,
-      title: "Healthy food & fitness routine",
-      text: "Help me build a healthy eating and daily fitness routine with concrete tasks.",
-    },
-    {
-      icon: BookOpen,
-      title: "Learn a new skill",
-      text: "I want to learn a new personal skill in 30 days — give me courses, tools, milestones, and daily tasks.",
-    },
+    { icon: Sparkles, title: "Build a skincare routine", text: "I want to build a skincare routine — suggest courses, products, goals, and daily tasks." },
+    { icon: Zap, title: "Develop my gaming skill", text: "I want to develop my competitive gaming skill — recommend courses, gear, goals, and practice tasks." },
+    { icon: Target, title: "Healthy food & fitness routine", text: "Help me build a healthy eating and daily fitness routine with concrete tasks." },
+    { icon: BookOpen, title: "Learn a new skill", text: "I want to learn a new personal skill in 30 days — give me courses, tools, milestones, and daily tasks." },
   ],
   lead_team_query: [
-    {
-      icon: Sparkles,
-      title: "Weekly accomplishments",
-      text: "What did this teammate accomplish in the last 14 days?",
-    },
-    {
-      icon: Compass,
-      title: "Check blockers & risks",
-      text: "Where is this teammate blocked or needing targeted coaching?",
-    },
-    {
-      icon: Target,
-      title: "Next stretch allocation",
-      text: "Suggest the best next stretch task to accelerate their growth.",
-    },
-    {
-      icon: BookOpen,
-      title: "Upskilling recommendation",
-      text: "Recommend an iTransform course matched to their current skill gaps.",
-    },
+    { icon: Sparkles, title: "Weekly accomplishments", text: "What did this teammate accomplish in the last 14 days?" },
+    { icon: Compass, title: "Check blockers & risks", text: "Where is this teammate blocked or needing targeted coaching?" },
+    { icon: Target, title: "Next stretch allocation", text: "Suggest the best next stretch task to accelerate their growth." },
+    { icon: BookOpen, title: "Upskilling recommendation", text: "Recommend an iTransform course matched to their current skill gaps." },
   ],
 };
 
+/* ── Markdown (structured responses) ───────────────────────────────────── */
+
 function renderInline(text) {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g);
   return parts.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={idx}>{part.slice(2, -2)}</strong>;
-    }
-    if (part.startsWith("`") && part.endsWith("`")) {
-      return <code key={idx}>{part.slice(1, -1)}</code>;
-    }
-    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
-      return <em key={idx}>{part.slice(1, -1)}</em>;
+    if (part.startsWith("**") && part.endsWith("**")) return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith("`") && part.endsWith("`")) return <code key={idx}>{part.slice(1, -1)}</code>;
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) return <em key={idx}>{part.slice(1, -1)}</em>;
+    const link = part.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+    if (link) {
+      return (
+        <a key={idx} href={link[2]} target="_blank" rel="noopener noreferrer">
+          {link[1]}
+        </a>
+      );
     }
     return <React.Fragment key={idx}>{part}</React.Fragment>;
   });
 }
 
-function FormattedMarkdown({ content }) {
+function parseBlocks(content) {
   const lines = String(content || "").split("\n");
   const blocks = [];
-  let currentList = [];
+  let list = null; // { type: "ul" | "ol", items: [] }
+  let code = null; // { lang, lines: [] }
 
   const flushList = () => {
-    if (currentList.length > 0) {
-      blocks.push({ type: "ul", items: currentList });
-      currentList = [];
+    if (list) {
+      blocks.push(list);
+      list = null;
     }
   };
 
   for (const raw of lines) {
     const line = raw.trim();
+
+    if (code) {
+      if (line.startsWith("```")) {
+        blocks.push({ type: "code", lang: code.lang, text: code.lines.join("\n") });
+        code = null;
+      } else {
+        code.lines.push(raw);
+      }
+      continue;
+    }
+    if (line.startsWith("```")) {
+      flushList();
+      code = { lang: line.slice(3).trim(), lines: [] };
+      continue;
+    }
     if (!line) {
       flushList();
       continue;
     }
-    if (line.startsWith("### ") || line.startsWith("## ") || line.startsWith("# ")) {
+    if (/^#{1,3}\s+/.test(line)) {
       flushList();
       blocks.push({ type: "h", text: line.replace(/^#{1,3}\s+/, "") });
-    } else if (line.startsWith("- ") || line.startsWith("• ") || line.startsWith("* ")) {
-      currentList.push(line.slice(2));
+    } else if (/^[-•*]\s+/.test(line)) {
+      if (!list || list.type !== "ul") {
+        flushList();
+        list = { type: "ul", items: [] };
+      }
+      list.items.push(line.replace(/^[-•*]\s+/, ""));
+    } else if (/^\d+[.)]\s+/.test(line)) {
+      if (!list || list.type !== "ol") {
+        flushList();
+        list = { type: "ol", items: [] };
+      }
+      list.items.push(line.replace(/^\d+[.)]\s+/, ""));
+    } else if (line.startsWith("> ")) {
+      flushList();
+      blocks.push({ type: "quote", text: line.slice(2) });
+    } else if (/^(-{3,}|\*{3,})$/.test(line)) {
+      flushList();
+      blocks.push({ type: "hr" });
     } else {
       flushList();
       blocks.push({ type: "p", text: line });
     }
   }
   flushList();
+  if (code) blocks.push({ type: "code", lang: code.lang, text: code.lines.join("\n") }); // unterminated fence while streaming
+  return blocks;
+}
 
+function FormattedMarkdown({ content, streaming }) {
+  const blocks = useMemo(() => parseBlocks(content), [content]);
   return (
-    <div className="cgpt-assistant-body">
-      {blocks.map((b, i) =>
-        b.type === "ul" ? (
-          <ul key={i}>
-            {b.items.map((item, j) => (
-              <li key={j}>{renderInline(item)}</li>
-            ))}
-          </ul>
-        ) : b.type === "h" ? (
-          <h4
-            key={i}
-            style={{
-              margin: "12px 0 6px",
-              fontSize: 13.5,
-              fontWeight: 700,
-              color: "#e9d5ff",
-              letterSpacing: "0.01em",
-            }}
-          >
-            {renderInline(b.text)}
-          </h4>
-        ) : (
-          <p key={i}>{renderInline(b.text)}</p>
-        )
-      )}
+    <div className="md">
+      {blocks.map((b, i) => {
+        switch (b.type) {
+          case "ul":
+            return (
+              <ul key={i}>
+                {b.items.map((item, j) => (
+                  <li key={j}>{renderInline(item)}</li>
+                ))}
+              </ul>
+            );
+          case "ol":
+            return (
+              <ol key={i}>
+                {b.items.map((item, j) => (
+                  <li key={j}>{renderInline(item)}</li>
+                ))}
+              </ol>
+            );
+          case "h":
+            return <h4 key={i}>{renderInline(b.text)}</h4>;
+          case "quote":
+            return <blockquote key={i}>{renderInline(b.text)}</blockquote>;
+          case "hr":
+            return <hr key={i} />;
+          case "code":
+            return (
+              <pre key={i}>
+                {b.lang && <span className="lang">{b.lang}</span>}
+                <code>{b.text}</code>
+              </pre>
+            );
+          default:
+            return <p key={i}>{renderInline(b.text)}</p>;
+        }
+      })}
+      {streaming && <span className="caret" aria-hidden="true" />}
     </div>
   );
 }
+
+/* ── Chat ──────────────────────────────────────────────────────────────── */
 
 export default function MentoringChat({
   scope = "career",
@@ -173,18 +182,22 @@ export default function MentoringChat({
   coeProjectId = null,
   compact = false,
   onActionExecuted,
+  seedPrompt = null, // { text, nonce } handed over from another page
+  onSeedConsumed,
+  context = null, // optional real-data summary for the context rail
 }) {
   const [threads, setThreads] = useState([]);
   const [activeThreadId, setActiveThreadId] = useState(null);
   const [activeMeta, setActiveMeta] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [messagesLoadedFor, setMessagesLoadedFor] = useState(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [streamingText, setStreamingText] = useState("");
   const [copiedId, setCopiedId] = useState(null);
   const [error, setError] = useState("");
   const [actionToast, setActionToast] = useState("");
-  const [showSidebar, setShowSidebar] = useState(!compact);
+  const [showSidebar, setShowSidebar] = useState(!compact && (typeof window === "undefined" || window.innerWidth > 860));
   const [chatSearch, setChatSearch] = useState("");
   const [executedActions, setExecutedActions] = useState({});
 
@@ -200,9 +213,13 @@ export default function MentoringChat({
   const [branchingBusy, setBranchingBusy] = useState(false);
 
   const endRef = useRef(null);
+  const taRef = useRef(null);
+  const skipLoadRef = useRef(null);
+  const seedDoneRef = useRef(null);
 
   const isPersonal = scope === "personal";
   const isLeadQuery = scope === "lead_team_query";
+  const coreState = sending ? (streamingText ? "responding" : "thinking") : "idle";
 
   const loadThreads = async (preserveActiveId = null) => {
     setError("");
@@ -218,12 +235,9 @@ export default function MentoringChat({
           scope,
           subject_user_id: subjectUserId || undefined,
           coe_project_id: coeProjectId || undefined,
-          title: isLeadQuery
-            ? `Ask MOiE: ${subjectName || "Teammate"}`
-            : isPersonal
-            ? "New Private Chat"
-            : "New Career Chat",
+          title: isLeadQuery ? `Ask MOiE: ${subjectName || "Teammate"}` : isPersonal ? "New Private Chat" : "New Career Chat",
         });
+        skipLoadRef.current = created.id; // brand-new thread has nothing to fetch
         setThreads([created]);
         setActiveThreadId(created.id);
       }
@@ -234,25 +248,39 @@ export default function MentoringChat({
 
   useEffect(() => {
     loadThreads();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope, subjectUserId]);
 
   useEffect(() => {
     if (!activeThreadId) return;
     setBranchingMsgId(null);
+    if (skipLoadRef.current === activeThreadId) {
+      skipLoadRef.current = null;
+      setMessages([]);
+      setMessagesLoadedFor(activeThreadId);
+      return;
+    }
+    let cancelled = false;
     api
       .listMessages(activeThreadId)
       .then((res) => {
+        if (cancelled) return;
         setActiveMeta(res.thread || null);
         setMessages(res.messages || []);
+        setMessagesLoadedFor(activeThreadId);
       })
-      .catch((err) => setError(err.message));
+      .catch((err) => !cancelled && setError(err.message));
+    return () => {
+      cancelled = true;
+    };
   }, [activeThreadId]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    endRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "end" });
   }, [messages, sending, streamingText]);
 
-  // Organize threads so child branches appear nested directly under their parent
+  // Organise threads so child branches appear nested directly under their parent
   const orderedThreads = useMemo(() => {
     const byId = new Map(threads.map((t) => [t.id, t]));
     const childrenMap = new Map();
@@ -269,17 +297,12 @@ export default function MentoringChat({
     const flat = [];
     const walk = (node, depth) => {
       flat.push({ ...node, depth });
-      const kids = childrenMap.get(node.id) || [];
-      for (const k of kids) walk(k, depth + 1);
+      for (const k of childrenMap.get(node.id) || []) walk(k, depth + 1);
     };
     for (const r of roots) walk(r, 0);
     const q = chatSearch.trim().toLowerCase();
     if (!q) return flat;
-    return flat.filter(
-      (t) =>
-        (t.title || "").toLowerCase().includes(q) ||
-        (t.last_message_preview || "").toLowerCase().includes(q)
-    );
+    return flat.filter((t) => (t.title || "").toLowerCase().includes(q) || (t.last_message_preview || "").toLowerCase().includes(q));
   }, [threads, chatSearch]);
 
   const activeThread = useMemo(
@@ -287,27 +310,31 @@ export default function MentoringChat({
     [activeMeta, threads, activeThreadId]
   );
 
-  const showToast = (msg) => {
-    setActionToast(msg);
-    setTimeout(() => setActionToast(""), 3000);
+  // On narrow screens the session list is a drawer: close it once a session is chosen.
+  const pickThread = (id) => {
+    setActiveThreadId(id);
+    if (typeof window !== "undefined" && window.innerWidth <= 860) setShowSidebar(false);
   };
 
-  const sendText = async (text) => {
+  const showToast = (msg) => {
+    setActionToast(msg);
+    setTimeout(() => setActionToast(""), 3200);
+  };
+
+  const sendText = async (text, threadId = activeThreadId) => {
     const clean = text.trim();
-    if (!clean || !activeThreadId || sending) return;
+    if (!clean || !threadId || sending) return;
     setSending(true);
     setStreamingText("");
     setError("");
     setInput("");
+    if (taRef.current) taRef.current.style.height = "auto";
 
     const tempUserId = `temp-${Date.now()}`;
-    setMessages((prev) => [
-      ...prev,
-      { id: tempUserId, sender: "user", content: clean, created_at: new Date().toISOString() },
-    ]);
+    setMessages((prev) => [...prev, { id: tempUserId, sender: "user", content: clean, created_at: new Date().toISOString() }]);
 
     try {
-      await api.streamMessage(activeThreadId, clean, {
+      await api.streamMessage(threadId, clean, {
         onUserSaved: (savedUser) => {
           setMessages((prev) => prev.map((m) => (m.id === tempUserId ? savedUser : m)));
         },
@@ -321,18 +348,14 @@ export default function MentoringChat({
           if (ev.thread_title) {
             setActiveMeta((prev) => (prev ? { ...prev, title: ev.thread_title } : prev));
           }
-          // Refresh full chat list so message counts & previews stay synced
+          // Refresh the full chat list so message counts & previews stay in sync
           api
             .listThreads(scope, subjectUserId)
             .then((fresh) => setThreads(fresh || []))
             .catch(() => {});
           if (assistantMsg?.created_items?.length > 0) {
             const labels = assistantMsg.created_items
-              .map((x) =>
-                x.assigned_tasks_count > 0
-                  ? `${x.title} (+${x.assigned_tasks_count} tasks)`
-                  : x.title
-              )
+              .map((x) => (x.assigned_tasks_count > 0 ? `${x.title} (+${x.assigned_tasks_count} tasks)` : x.title))
               .join(", ");
             showToast(`Auto-saved to your dashboard: ${labels}`);
             if (onActionExecuted) onActionExecuted(assistantMsg.created_items);
@@ -349,21 +372,43 @@ export default function MentoringChat({
 
   const handleCreateThread = async (customTitle = "") => {
     const title =
-      customTitle.trim() ||
-      (isPersonal ? "New Private Chat" : isLeadQuery ? `Ask MOiE: ${subjectName}` : "New Career Chat");
+      customTitle.trim() || (isPersonal ? "New Private Chat" : isLeadQuery ? `Ask MOiE: ${subjectName}` : "New Career Chat");
     const created = await api.createThread({
       scope,
       subject_user_id: subjectUserId || undefined,
       coe_project_id: coeProjectId || undefined,
       title,
     });
+    skipLoadRef.current = created.id;
     setThreads((prev) => [created, ...prev]);
     setActiveThreadId(created.id);
     setActiveMeta(created);
     setMessages([]);
     setCreatingNamed(false);
     setNewChatName("");
+    return created;
   };
+
+  // Seed prompt: another page asked MOiE something. Use an empty thread if there is one, otherwise open a fresh one.
+  useEffect(() => {
+    if (!seedPrompt || !activeThreadId || messagesLoadedFor !== activeThreadId || sending) return;
+    if (seedDoneRef.current === seedPrompt.nonce) return;
+    seedDoneRef.current = seedPrompt.nonce;
+    (async () => {
+      try {
+        let target = activeThreadId;
+        if (messages.length > 0) {
+          const created = await handleCreateThread("");
+          target = created.id;
+        }
+        if (onSeedConsumed) onSeedConsumed();
+        await sendText(seedPrompt.text, target);
+      } catch (err) {
+        setError(err.message || "Could not start the conversation");
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seedPrompt, activeThreadId, messagesLoadedFor, sending]);
 
   const startRename = (thread, e) => {
     if (e) e.stopPropagation();
@@ -378,9 +423,7 @@ export default function MentoringChat({
     try {
       const updated = await api.renameThread(threadId, clean);
       setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, title: updated.title } : t)));
-      if (activeThreadId === threadId) {
-        setActiveMeta((prev) => (prev ? { ...prev, title: updated.title } : updated));
-      }
+      if (activeThreadId === threadId) setActiveMeta((prev) => (prev ? { ...prev, title: updated.title } : updated));
       showToast(`Renamed chat to "${updated.title}"`);
     } catch (err) {
       setError(err.message);
@@ -394,11 +437,8 @@ export default function MentoringChat({
       const remaining = threads.filter((t) => t.id !== threadId);
       setThreads(remaining);
       if (activeThreadId === threadId) {
-        if (remaining.length > 0) {
-          setActiveThreadId(remaining[0].id);
-        } else {
-          await handleCreateThread("");
-        }
+        if (remaining.length > 0) setActiveThreadId(remaining[0].id);
+        else await handleCreateThread("");
       }
     } catch (err) {
       setError(err.message);
@@ -416,11 +456,11 @@ export default function MentoringChat({
     try {
       const payload = {
         title: customName.trim() || undefined,
-        from_message_id:
-          fromMessageId && fromMessageId !== "__whole_thread__" ? fromMessageId : undefined,
+        from_message_id: fromMessageId && fromMessageId !== "__whole_thread__" ? fromMessageId : undefined,
       };
       const res = await api.branchThread(sourceThreadId, payload);
       const newThread = res.thread;
+      skipLoadRef.current = newThread.id; // messages arrive with the branch response
       setThreads((prev) => [newThread, ...prev]);
       setActiveThreadId(newThread.id);
       setActiveMeta({ ...newThread, parent_thread_title: activeThread?.title });
@@ -441,7 +481,7 @@ export default function MentoringChat({
       setCopiedId(id);
       setTimeout(() => setCopiedId(null), 1500);
     } catch {
-      // ignore
+      // clipboard unavailable — ignore
     }
   };
 
@@ -449,8 +489,7 @@ export default function MentoringChat({
     try {
       const res = await api.executeChatAction(act.action, act.payload || {});
       if (key) setExecutedActions((prev) => ({ ...prev, [key]: true }));
-      const extra =
-        res.assigned_tasks_count > 0 ? ` (+${res.assigned_tasks_count} starter tasks assigned)` : "";
+      const extra = res.assigned_tasks_count > 0 ? ` (+${res.assigned_tasks_count} starter tasks assigned)` : "";
       showToast(`Saved to your dashboard: ${res.title || act.label}${extra}`);
       if (onActionExecuted) onActionExecuted(res);
     } catch (err) {
@@ -465,34 +504,47 @@ export default function MentoringChat({
     }
   };
 
+  const growTextarea = (el) => {
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  };
+
   const cards = PROMPT_CARDS[scope] || PROMPT_CARDS.career;
   const heading = isPersonal
-    ? "Your private space. What's on your mind?"
+    ? "What’s on your mind?"
     : isLeadQuery
     ? `Ask MOiE about ${subjectName || "your teammate"}`
     : "How can I accelerate your QA career today?";
 
+  const statusLabel =
+    coreState === "thinking" ? "Analysing your context…" : coreState === "responding" ? "Responding…" : "Idle · ready";
+
+  const savedItems = useMemo(
+    () => messages.flatMap((m) => m.created_items || []),
+    [messages]
+  );
+
+  const tone = isPersonal ? "violet" : isLeadQuery ? "emerald" : "cyan";
+
   return (
-    <div
-      className={`cgpt-shell ${!showSidebar ? "compact" : ""}`}
-      style={showSidebar && compact ? { gridTemplateColumns: "235px 1fr", height: 540 } : undefined}
-    >
-      {/* ChatGPT-style Left History Sidebar showing ALL chats */}
+    <div className={`mentor ${compact ? "is-compact" : ""} ${showSidebar ? "has-sessions" : ""}`} data-tone={tone}>
+      {/* ── Sessions ──────────────────────────────────────────────── */}
       {showSidebar && (
-        <aside className="cgpt-sidebar">
+        <aside className="mentor-sessions" aria-label="Conversations">
           {creatingNamed ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 handleCreateThread(newChatName);
               }}
-              style={{ display: "flex", gap: 5 }}
+              className="row"
+              style={{ gap: 5 }}
             >
               <input
                 autoFocus
                 className="input-field"
-                style={{ padding: "7px 9px", fontSize: 12.5 }}
-                placeholder="Name your new chat..."
+                style={{ minHeight: 34, padding: "6px 9px", fontSize: 12.5 }}
+                placeholder="Name your new session…"
                 value={newChatName}
                 onChange={(e) => setNewChatName(e.target.value)}
                 onKeyDown={(e) => {
@@ -502,13 +554,13 @@ export default function MentoringChat({
                   }
                 }}
               />
-              <button type="submit" className="btn btn-primary" style={{ padding: "7px 9px" }} title="Create">
+              <button type="submit" className="btn btn-primary btn-icon btn-sm" title="Create" aria-label="Create session">
                 <Check size={14} />
               </button>
               <button
                 type="button"
-                className="btn btn-ghost"
-                style={{ padding: "7px 7px" }}
+                className="btn btn-ghost btn-icon btn-sm"
+                aria-label="Cancel"
                 onClick={() => {
                   setCreatingNamed(false);
                   setNewChatName("");
@@ -518,65 +570,53 @@ export default function MentoringChat({
               </button>
             </form>
           ) : (
-            <button
-              type="button"
-              className="cgpt-new-btn"
-              onClick={() => setCreatingNamed(true)}
-            >
-              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <Sparkles size={15} color={isPersonal ? "#7c3aed" : "#4f46e5"} />
-                <span>New chat</span>
+            <button type="button" className="btn btn-secondary btn-block" style={{ justifyContent: "space-between" }} onClick={() => setCreatingNamed(true)}>
+              <span className="row" style={{ gap: 8 }}>
+                <Sparkles size={15} color="var(--tone)" /> New session
               </span>
-              <SquarePen size={15} color="#64748b" />
+              <SquarePen size={15} />
             </button>
           )}
 
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              fontSize: 11,
-              fontWeight: 700,
-              color: "#94a3b8",
-              padding: "4px 6px 0",
-              textTransform: "uppercase",
-              letterSpacing: "0.05em",
-            }}
-          >
-            <span>All Chats ({threads.length})</span>
+          <div className="row-between" style={{ padding: "2px 4px 0" }}>
+            <span className="t-label">Sessions · {threads.length}</span>
           </div>
 
           <div style={{ position: "relative" }}>
-            <Search
-              size={13}
-              color="#71717a"
-              style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)" }}
-            />
+            <Search size={13} color="var(--ink-3)" style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)" }} />
             <input
               className="input-field"
-              style={{ padding: "6px 10px 6px 30px", fontSize: 12 }}
-              placeholder="Search chats..."
+              style={{ minHeight: 32, padding: "6px 10px 6px 31px", fontSize: 12 }}
+              placeholder="Search sessions…"
               value={chatSearch}
               onChange={(e) => setChatSearch(e.target.value)}
+              aria-label="Search sessions"
             />
           </div>
 
-          <div className="cgpt-thread-list">
+          <div className="session-list">
             {orderedThreads.map((t) => {
               const isBranch = Boolean(t.parent_thread_id);
               const isEditing = renamingId === t.id;
               return (
                 <div
                   key={t.id}
-                  className={`cgpt-thread-item ${t.id === activeThreadId ? "active" : ""} ${
-                    isBranch ? "is-branch" : ""
-                  }`}
-                  onClick={() => !isEditing && setActiveThreadId(t.id)}
+                  className={`session ${t.id === activeThreadId ? "active" : ""} ${isBranch ? "is-branch" : ""}`}
+                  onClick={() => !isEditing && pickThread(t.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (!isEditing && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      pickThread(t.id);
+                    }
+                  }}
+                  aria-current={t.id === activeThreadId ? "true" : undefined}
                 >
                   {isEditing ? (
                     <form
-                      style={{ display: "flex", alignItems: "center", gap: 4, flex: 1 }}
+                      className="row grow"
+                      style={{ gap: 4 }}
                       onSubmit={(e) => {
                         e.preventDefault();
                         commitRename(t.id);
@@ -586,80 +626,36 @@ export default function MentoringChat({
                       <input
                         autoFocus
                         className="input-field"
-                        style={{ padding: "4px 7px", fontSize: 12 }}
+                        style={{ minHeight: 28, padding: "3px 7px", fontSize: 12 }}
                         value={renameDraft}
                         onChange={(e) => setRenameDraft(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === "Escape") setRenamingId(null);
                         }}
                       />
-                      <button type="submit" className="cgpt-micro-btn" title="Save name">
-                        <Check size={13} color="#10b981" />
+                      <button type="submit" className="mini-btn" title="Save name" aria-label="Save name">
+                        <Check size={13} color="var(--emerald-400)" />
                       </button>
                     </form>
                   ) : (
                     <>
-                      <span
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 2,
-                          minWidth: 0,
-                          flex: 1,
-                        }}
-                      >
-                        <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                          {isBranch ? (
-                            <GitBranch size={13} color="#818cf8" style={{ flexShrink: 0 }} />
-                          ) : (
-                            <MessageSquare size={13} style={{ flexShrink: 0, opacity: 0.65 }} />
-                          )}
-                          <span
-                            style={{
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              flex: 1,
-                            }}
-                            title={t.title}
-                          >
-                            {t.title}
-                          </span>
-                          {(t.message_count ?? 0) > 0 && (
-                            <span style={{ fontSize: 10, color: "#71717a", flexShrink: 0 }}>
-                              {t.message_count}
-                            </span>
-                          )}
+                      <span className="grow" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                        <span className="row" style={{ gap: 6 }}>
+                          {isBranch ? <GitBranch size={13} color="var(--violet-400)" style={{ flex: "none" }} /> : <MessageSquare size={13} style={{ flex: "none", opacity: 0.6 }} />}
+                          <span className="s-name" title={t.title}>{t.title}</span>
+                          {(t.message_count ?? 0) > 0 && <span className="s-count">{t.message_count}</span>}
                         </span>
-                        {t.last_message_preview && (
-                          <span
-                            style={{
-                              fontSize: 11,
-                              color: "#71717a",
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              paddingLeft: 19,
-                            }}
-                          >
-                            {t.last_message_preview}
-                          </span>
-                        )}
+                        {t.last_message_preview && <span className="s-prev">{t.last_message_preview}</span>}
                       </span>
-
-                      <span className="cgpt-thread-actions">
-                        <button
-                          type="button"
-                          className="cgpt-micro-btn"
-                          title="Rename chat"
-                          onClick={(e) => startRename(t, e)}
-                        >
+                      <span className="session-actions">
+                        <button type="button" className="mini-btn" title="Rename" aria-label="Rename session" onClick={(e) => startRename(t, e)}>
                           <Pencil size={12} />
                         </button>
                         <button
                           type="button"
-                          className="cgpt-micro-btn"
-                          title="Branch from this chat"
+                          className="mini-btn"
+                          title="Branch from this session"
+                          aria-label="Branch session"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleCreateBranch(t.id, null, `Branch: ${t.title.slice(0, 34)}`);
@@ -667,12 +663,7 @@ export default function MentoringChat({
                         >
                           <GitBranch size={12} />
                         </button>
-                        <button
-                          type="button"
-                          className="cgpt-micro-btn"
-                          title="Delete chat"
-                          onClick={(e) => handleDeleteThread(t.id, e)}
-                        >
+                        <button type="button" className="mini-btn" title="Delete" aria-label="Delete session" onClick={(e) => handleDeleteThread(t.id, e)}>
                           <Trash2 size={12} />
                         </button>
                       </span>
@@ -683,25 +674,15 @@ export default function MentoringChat({
             })}
           </div>
 
-          <div
-            style={{
-              paddingTop: 10,
-              borderTop: "1px solid var(--border-subtle)",
-              fontSize: 11,
-              color: "var(--text-muted)",
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
+          <div className="session-foot">
             {isPersonal ? (
               <>
-                <Lock size={13} color="#7c3aed" />
-                <span>Private · Branches stay private</span>
+                <Lock size={13} color="var(--violet-400)" />
+                <span>Private · branches stay private</span>
               </>
             ) : (
               <>
-                <ShieldCheck size={13} color="#10b981" />
+                <ShieldCheck size={13} color="var(--emerald-400)" />
                 <span>Grounded in COE Hub</span>
               </>
             )}
@@ -709,26 +690,27 @@ export default function MentoringChat({
         </aside>
       )}
 
-      {/* Main Centered Conversation Canvas */}
-      <div className="cgpt-main">
-        {/* Top Bar: Sidebar Toggle + Inline Editable Chat Name + Parent Branch Link + Quick Branch Button */}
-        <div className="cgpt-topbar">
-          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
+      {/* ── Conversation ─────────────────────────────────────────── */}
+      <div className="mentor-main">
+        <div className="mentor-top">
+          <div className="row" style={{ gap: 8, minWidth: 0, flexWrap: "wrap" }}>
             <button
               type="button"
-              className="btn btn-ghost"
-              style={{ padding: "5px 7px" }}
+              className="btn btn-ghost btn-icon btn-sm"
               onClick={() => setShowSidebar((v) => !v)}
-              title={showSidebar ? "Hide chat history" : "Show all chats"}
+              title={showSidebar ? "Hide sessions" : "Show sessions"}
+              aria-label={showSidebar ? "Hide sessions" : "Show sessions"}
+              aria-pressed={showSidebar}
             >
               <PanelLeft size={16} />
             </button>
             {compact && threads.length > 1 && (
               <select
                 className="input-field"
-                style={{ width: "auto", maxWidth: 200, padding: "4px 8px", fontSize: 12 }}
+                style={{ width: "auto", maxWidth: 200, minHeight: 30, padding: "3px 28px 3px 8px", fontSize: 12 }}
                 value={activeThreadId || ""}
                 onChange={(e) => setActiveThreadId(e.target.value)}
+                aria-label="Session"
               >
                 {orderedThreads.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -740,7 +722,8 @@ export default function MentoringChat({
 
             {activeThread && renamingId === activeThread.id ? (
               <form
-                style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+                className="row"
+                style={{ gap: 5 }}
                 onSubmit={(e) => {
                   e.preventDefault();
                   commitRename(activeThread.id);
@@ -749,159 +732,110 @@ export default function MentoringChat({
                 <input
                   autoFocus
                   className="input-field"
-                  style={{ width: 220, padding: "4px 8px", fontSize: 13 }}
+                  style={{ width: 220, minHeight: 30, padding: "4px 8px", fontSize: 13 }}
                   value={renameDraft}
                   onChange={(e) => setRenameDraft(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Escape") setRenamingId(null);
                   }}
                 />
-                <button type="submit" className="btn btn-primary" style={{ padding: "4px 8px", fontSize: 11 }}>
-                  Save
-                </button>
+                <button type="submit" className="btn btn-primary btn-sm">Save</button>
               </form>
             ) : (
               <button
                 type="button"
-                className="btn btn-ghost"
-                style={{ padding: "4px 8px", fontWeight: 700, fontSize: 14, color: "var(--text-primary)" }}
+                className="btn btn-ghost btn-sm"
+                style={{ fontWeight: 600, fontSize: 14, maxWidth: 320 }}
                 onClick={() => activeThread && startRename(activeThread)}
-                title="Click to rename this chat"
+                title="Click to rename this session"
               >
-                {activeThread?.parent_thread_id && <GitBranch size={14} color="#4f46e5" />}
-                <span>{activeThread?.title || "MOiE Chat"}</span>
-                <Pencil size={12} color="#94a3b8" />
+                {activeThread?.parent_thread_id && <GitBranch size={14} color="var(--violet-400)" />}
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{activeThread?.title || "MOiE session"}</span>
+                <Pencil size={12} style={{ opacity: 0.55, flex: "none" }} />
               </button>
             )}
 
             {activeThread?.parent_thread_id && (
-              <button
-                type="button"
-                className="badge badge-indigo"
-                style={{ border: "none", cursor: "pointer" }}
-                onClick={() => setActiveThreadId(activeThread.parent_thread_id)}
-                title="Jump back to parent chat"
-              >
-                <GitBranch size={11} /> From: {activeThread.parent_thread_title || "Parent chat"}
+              <button type="button" className="tag" data-tone="violet" style={{ cursor: "pointer" }} onClick={() => setActiveThreadId(activeThread.parent_thread_id)} title="Jump back to parent session">
+                <GitBranch size={11} /> From: {activeThread.parent_thread_title || "Parent"}
               </button>
             )}
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <div className="row" style={{ gap: 8 }}>
+            <span className="core-pill" data-state={coreState} aria-live="polite">
+              <AICore size={26} state={coreState} />
+              <span>{statusLabel}</span>
+            </span>
             {activeThread && messages.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ padding: "5px 10px", fontSize: 12 }}
-                onClick={() => openBranchPrompt("__whole_thread__", activeThread.title)}
-                title="Branch this conversation into a new chat"
-              >
-                <GitBranch size={13} /> Branch chat
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => openBranchPrompt("__whole_thread__", activeThread.title)} title="Branch this conversation into a new session">
+                <GitBranch size={13} /> Branch
               </button>
             )}
             {compact && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ padding: "5px 10px", fontSize: 12 }}
-                onClick={() => handleCreateThread("")}
-              >
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleCreateThread("")}>
                 <SquarePen size={13} /> New
               </button>
             )}
             {isPersonal ? (
-              <span className="status-chip private" style={{ padding: "4px 10px", fontSize: 11 }}>
-                <Lock size={11} /> Private
-              </span>
+              <span className="status-chip private"><Lock size={11} /> Private</span>
             ) : (
-              <span className="badge badge-green">
-                <ShieldCheck size={11} /> Career Only
-              </span>
+              <span className="tag" data-tone="emerald"><ShieldCheck size={11} /> Career only</span>
             )}
           </div>
         </div>
 
-        {/* Whole-Thread Branch Name Bar (when triggered from topbar) */}
+        {/* Whole-thread branch bar */}
         {branchingMsgId === "__whole_thread__" && activeThread && (
-          <div style={{ padding: "8px 20px", background: "#14141d", borderBottom: "1px solid var(--border-subtle)" }}>
+          <div className="branch-bar">
             <form
-              style={{ maxWidth: 760, margin: "0 auto", display: "flex", alignItems: "center", gap: 8 }}
+              className="row"
+              style={{ gap: 8, maxWidth: 780, margin: "0 auto", width: "100%" }}
               onSubmit={(e) => {
                 e.preventDefault();
                 handleCreateBranch(activeThread.id, null, branchDraftName);
               }}
             >
-              <GitBranch size={15} color="#4f46e5" />
-              <input
-                autoFocus
-                className="input-field"
-                style={{ padding: "6px 10px", fontSize: 13 }}
-                placeholder="Name for this new branch..."
-                value={branchDraftName}
-                onChange={(e) => setBranchDraftName(e.target.value)}
-              />
-              <button type="submit" className="btn btn-primary" style={{ padding: "6px 12px" }} disabled={branchingBusy}>
-                {branchingBusy ? "Branching..." : "Create Branch"}
+              <GitBranch size={15} color="var(--violet-400)" />
+              <input autoFocus className="input-field" style={{ minHeight: 32, padding: "5px 10px", fontSize: 13 }} placeholder="Name for this new branch…" value={branchDraftName} onChange={(e) => setBranchDraftName(e.target.value)} />
+              <button type="submit" className="btn btn-primary btn-sm" disabled={branchingBusy}>
+                {branchingBusy ? "Branching…" : "Create branch"}
               </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ padding: "6px 8px" }}
-                onClick={() => setBranchingMsgId(null)}
-              >
+              <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label="Cancel" onClick={() => setBranchingMsgId(null)}>
                 <X size={14} />
               </button>
             </form>
           </div>
         )}
 
-        {/* Scrollable Message Thread */}
-        <div className="cgpt-scroll">
-          <div className="cgpt-column">
-            {error && (
-              <div style={{ background: "rgba(244,63,94,0.16)", color: "#fda4af", padding: "10px 14px", borderRadius: 12, fontSize: 13 }}>
-                {error}
-              </div>
-            )}
-            {actionToast && (
-              <div style={{ background: "rgba(16,185,129,0.16)", color: "#6ee7b7", padding: "9px 14px", borderRadius: 12, fontSize: 13, fontWeight: 600 }}>
-                {actionToast}
-              </div>
-            )}
+        {/* Scrollable thread */}
+        <div className="mentor-scroll">
+          <div className="mentor-column">
+            {error && <div className="notice is-error" role="alert">{error}</div>}
+            {actionToast && <div className="notice" role="status">{actionToast}</div>}
 
             {messages.length === 0 && !sending ? (
-              <div className="cgpt-empty">
-                <div className={`cgpt-emblem ${isPersonal ? "personal" : ""}`}>
-                  {isPersonal ? <Lock size={24} /> : <Sparkles size={24} />}
+              <div className="mentor-empty">
+                <AICore size={compact ? 108 : 168} state="idle" />
+                <div className="stack-sm" style={{ gap: 8, alignItems: "center" }}>
+                  <span className="eyebrow">{isPersonal ? "Private coaching" : isLeadQuery ? "Scoped team query" : "Work-aware coaching"}</span>
+                  <h2 className="mentor-heading">{heading}</h2>
+                  <p className="t-body" style={{ maxWidth: 520, textAlign: "center" }}>
+                    {isPersonal
+                      ? "Brainstorm goals, break them into objectives, and reflect on your week. Name sessions or branch from any reply."
+                      : isLeadQuery
+                      ? "Ask concise questions grounded strictly in work telemetry, weekly career digests, and iTransform progress."
+                      : "Guidance grounded in live COE Hub tasks, DSRs, skill gaps and iTransform courses. Branch from any reply to explore ideas."}
+                  </p>
                 </div>
-                <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800, letterSpacing: "-0.025em" }}>
-                  {heading}
-                </h2>
-                <p style={{ margin: 0, fontSize: 13.5, color: "var(--text-muted)", maxWidth: 490 }}>
-                  {isPersonal
-                    ? "Private coaching for your self-study goals, daily habits, and reflections. Name chats or branch from any message anytime."
-                    : isLeadQuery
-                    ? "Ask concise questions grounded strictly in work telemetry, weekly career digests, and iTransform progress."
-                    : "Work-aware guidance grounded in live COE Hub tasks, DSRs, skill gaps, and iTransform courses. Branch from any reply to explore ideas."}
-                </p>
-
-                <div className="cgpt-prompt-grid">
+                <div className="prompt-grid">
                   {cards.map((c) => {
                     const Icon = c.icon;
                     return (
-                      <button
-                        key={c.title}
-                        type="button"
-                        className="cgpt-prompt-card"
-                        onClick={() => sendText(c.text)}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: 7, fontWeight: 700, fontSize: 13, color: "var(--text-primary)" }}>
-                          <Icon size={15} color={isPersonal ? "#7c3aed" : "#4f46e5"} />
-                          <span>{c.title}</span>
-                        </div>
-                        <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.45 }}>
-                          {c.text}
-                        </div>
+                      <button key={c.title} type="button" className="prompt-card" onClick={() => sendText(c.text)}>
+                        <span className="p-ico"><Icon size={15} /></span>
+                        <span className="p-title">{c.title}</span>
+                        <span className="p-text">{c.text}</span>
                       </button>
                     );
                   })}
@@ -911,113 +845,79 @@ export default function MentoringChat({
               <>
                 {messages.map((m) =>
                   m.sender === "user" ? (
-                    <div key={m.id} className="cgpt-user-row">
-                      <div className="cgpt-user-bubble">{m.content}</div>
+                    <div key={m.id} className="msg msg-user">
+                      <div className="msg-who t-label">You</div>
+                      <div className="bubble">{m.content}</div>
                     </div>
                   ) : (
-                    <div key={m.id} className="cgpt-assistant-row">
-                      <div className={`cgpt-avatar ${isPersonal ? "personal" : ""}`}>
-                        <Sparkles size={15} />
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
+                    <div key={m.id} className="msg msg-ai">
+                      <div className="msg-avatar"><AICore size={34} state="idle" /></div>
+                      <div className="grow">
+                        <div className="msg-who t-label" style={{ color: "var(--tone)" }}>MOiE</div>
                         <FormattedMarkdown content={m.content} />
+
                         {m.created_items?.length > 0 && (
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                          <div className="row-wrap" style={{ marginTop: 8 }}>
                             {m.created_items.map((item, idx) => (
-                              <span key={idx} className="badge badge-green">
+                              <span key={idx} className="tag" data-tone="emerald">
                                 <Check size={11} /> Saved {item.entity.replace(/_/g, " ")}: {item.title}
                               </span>
                             ))}
                           </div>
                         )}
-                        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
-                          <button
-                            type="button"
-                            className="btn btn-ghost"
-                            style={{ padding: "4px 8px", fontSize: 11.5 }}
-                            onClick={() => handleCopy(m.id, m.content)}
-                          >
-                            {copiedId === m.id ? <Check size={13} color="#10b981" /> : <Copy size={13} />}
-                            <span>{copiedId === m.id ? "Copied" : "Copy"}</span>
-                          </button>
 
-                          <button
-                            type="button"
-                            className="btn btn-ghost"
-                            style={{ padding: "4px 8px", fontSize: 11.5 }}
-                            onClick={() => openBranchPrompt(m.id, activeThread?.title)}
-                            title="Fork a new chat starting from this reply"
-                          >
-                            <GitBranch size={13} color="#4f46e5" />
-                            <span>Branch in new chat</span>
-                          </button>
+                        {(m.suggested_actions || []).length > 0 && (
+                          <div className="action-cards">
+                            {(m.suggested_actions || []).map((act, idx) => {
+                              const actKey = `${m.id}-${idx}`;
+                              const done = Boolean(executedActions[actKey]);
+                              return (
+                                <button key={idx} type="button" className={`action-card ${done ? "is-done" : ""}`} disabled={done} onClick={() => handleRunAction(act, actKey)}>
+                                  <span className="a-ico">{done ? <Check size={15} /> : <Rocket size={15} />}</span>
+                                  <span className="grow" style={{ textAlign: "left" }}>
+                                    <span className="a-label">{act.label}</span>
+                                    <span className="a-sub">{done ? "Saved to your dashboard" : "Deploy to dashboard"}</span>
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
 
-                          {(m.suggested_actions || []).map((act, idx) => {
-                            const actKey = `${m.id}-${idx}`;
-                            const done = Boolean(executedActions[actKey]);
-                            return (
-                              <button
-                                key={idx}
-                                type="button"
-                                className={done ? "badge badge-green" : "btn btn-secondary"}
-                                style={{
-                                  padding: "4px 11px",
-                                  fontSize: 11.5,
-                                  borderRadius: 999,
-                                  border: done ? "1px solid rgba(16,185,129,0.4)" : undefined,
-                                }}
-                                disabled={done}
-                                onClick={() => handleRunAction(act, actKey)}
-                              >
-                                {done ? (
-                                  <>
-                                    <Check size={11} /> Saved to Dashboard
-                                  </>
-                                ) : (
-                                  <>
-                                    <Sparkles size={11} color="#818cf8" /> {act.label}
-                                  </>
-                                )}
-                              </button>
-                            );
-                          })}
+                        <div className="msg-tools">
+                          <button type="button" className="btn btn-ghost btn-xs" onClick={() => handleCopy(m.id, m.content)}>
+                            {copiedId === m.id ? <Check size={12} color="var(--emerald-400)" /> : <Copy size={12} />}
+                            {copiedId === m.id ? "Copied" : "Copy"}
+                          </button>
+                          <button type="button" className="btn btn-ghost btn-xs" onClick={() => openBranchPrompt(m.id, activeThread?.title)} title="Fork a new session starting from this reply">
+                            <GitBranch size={12} /> Branch from here
+                          </button>
                         </div>
 
-                        {/* Inline Branch-From-Message Popover */}
                         {branchingMsgId === m.id && activeThread && (
                           <form
-                            className="cgpt-branch-popover"
+                            className="branch-pop"
                             onSubmit={(e) => {
                               e.preventDefault();
                               handleCreateBranch(activeThread.id, m.id, branchDraftName);
                             }}
                           >
-                            <GitBranch size={14} color="#4f46e5" />
+                            <GitBranch size={14} color="var(--violet-400)" />
                             <input
                               autoFocus
                               className="input-field"
-                              style={{ flex: 1, minWidth: 180, padding: "5px 9px", fontSize: 12.5 }}
-                              placeholder="Name your branched chat..."
+                              style={{ flex: 1, minWidth: 180, minHeight: 30, padding: "4px 9px", fontSize: 12.5 }}
+                              placeholder="Name your branched session…"
                               value={branchDraftName}
                               onChange={(e) => setBranchDraftName(e.target.value)}
                               onKeyDown={(e) => {
                                 if (e.key === "Escape") setBranchingMsgId(null);
                               }}
                             />
-                            <button
-                              type="submit"
-                              className="btn btn-primary"
-                              style={{ padding: "5px 11px", fontSize: 12 }}
-                              disabled={branchingBusy}
-                            >
-                              {branchingBusy ? "Branching..." : "Create Branch"}
+                            <button type="submit" className="btn btn-primary btn-sm" disabled={branchingBusy}>
+                              {branchingBusy ? "Branching…" : "Create branch"}
                             </button>
-                            <button
-                              type="button"
-                              className="btn btn-ghost"
-                              style={{ padding: 4 }}
-                              onClick={() => setBranchingMsgId(null)}
-                            >
+                            <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label="Cancel" onClick={() => setBranchingMsgId(null)}>
                               <X size={14} />
                             </button>
                           </form>
@@ -1028,18 +928,16 @@ export default function MentoringChat({
                 )}
 
                 {sending && (
-                  <div className="cgpt-assistant-row">
-                    <div className={`cgpt-avatar ${isPersonal ? "personal" : ""}`}>
-                      <Sparkles size={15} />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="msg msg-ai">
+                    <div className="msg-avatar"><AICore size={34} state={streamingText ? "responding" : "thinking"} /></div>
+                    <div className="grow">
+                      <div className="msg-who t-label" style={{ color: "var(--tone)" }}>MOiE</div>
                       {streamingText ? (
-                        <FormattedMarkdown content={streamingText} />
+                        <FormattedMarkdown content={streamingText} streaming />
                       ) : (
-                        <div className="typing-dots" aria-label="MOiE is thinking">
-                          <span />
-                          <span />
-                          <span />
+                        <div className="thinking" role="status" aria-label="MOiE is thinking">
+                          <span className="bars"><i /><i /><i /><i /><i /></span>
+                          <span>Analysing your context…</span>
                         </div>
                       )}
                     </div>
@@ -1051,43 +949,101 @@ export default function MentoringChat({
           </div>
         </div>
 
-        {/* Floating ChatGPT Pill Composer */}
-        <div className="cgpt-composer-wrap">
-          <div className="cgpt-composer">
+        {/* Composer */}
+        <div className="mentor-composer-wrap">
+          {messages.length > 0 && !sending && (
+            <div className="quick-chips" aria-label="Suggested prompts">
+              {cards.slice(0, 3).map((c) => (
+                <button key={c.title} type="button" className="pill" onClick={() => sendText(c.text)}>
+                  <c.icon size={12} /> {c.title}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="mentor-composer">
             <textarea
+              ref={taRef}
               rows={1}
-              className="cgpt-textarea"
+              className="composer-input"
               placeholder={
                 isPersonal
-                  ? "Message MOiE Personal Coach..."
+                  ? "Message your MOiE personal coach…"
                   : isLeadQuery
-                  ? `Ask MOiE anything about ${subjectName || "this teammate"}'s career progress...`
-                  : "Message MOiE Career Mentor..."
+                  ? `Ask MOiE anything about ${subjectName || "this teammate"}'s career progress…`
+                  : "Message your MOiE career mentor…"
               }
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                growTextarea(e.target);
+              }}
               onKeyDown={handleKeyDown}
               disabled={sending}
+              aria-label="Message"
             />
-            <div className="cgpt-composer-bar">
-              <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                {isPersonal
-                  ? "Private session · Enter to send"
-                  : "Grounded in COE Hub & iTransform · Enter to send"}
+            <div className="row-between" style={{ flexWrap: "nowrap" }}>
+              <span className="t-small">
+                {isPersonal ? "Private session" : "Grounded in COE Hub & iTransform"} · Enter to send · Shift+Enter for a new line
               </span>
-              <button
-                type="button"
-                className="cgpt-send-btn"
-                onClick={() => sendText(input)}
-                disabled={sending || !input.trim()}
-                aria-label="Send message"
-              >
+              <button type="button" className="send-btn" onClick={() => sendText(input)} disabled={sending || !input.trim()} aria-label="Send message">
                 <ArrowUp size={17} />
               </button>
             </div>
           </div>
         </div>
       </div>
+
+      {/* ── Context rail ─────────────────────────────────────────── */}
+      {!compact && (
+        <aside className="mentor-context" aria-label="Session context">
+          <div className="ctx-card">
+            <div className="row" style={{ gap: 12 }}>
+              <AICore size={54} state={coreState} />
+              <div className="stack-sm" style={{ gap: 2 }}>
+                <span className="eyebrow">MOiE core</span>
+                <b style={{ fontSize: 13.5 }}>{statusLabel}</b>
+              </div>
+            </div>
+          </div>
+
+          {context && (
+            <div className="ctx-card">
+              <span className="t-label">Context MOiE can see</span>
+              <div className="ctx-stats">
+                <div><b className="t-metric">{context.missions}</b><span>missions</span></div>
+                <div><b className="t-metric">{context.objectives}</b><span>open objectives</span></div>
+                <div><b className="t-metric">{context.streak}d</b><span>streak</span></div>
+              </div>
+            </div>
+          )}
+
+          <div className="ctx-card">
+            <span className="t-label">Try asking</span>
+            <div className="stack-sm" style={{ gap: 6 }}>
+              {cards.map((c) => (
+                <button key={c.title} type="button" className="ctx-prompt" onClick={() => sendText(c.text)} disabled={sending}>
+                  <c.icon size={13} /> {c.title}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="ctx-card">
+            <span className="t-label">Saved from this session</span>
+            {savedItems.length === 0 ? (
+              <span className="t-small">Plans MOiE creates for you will be logged here.</span>
+            ) : (
+              <div className="stack-sm" style={{ gap: 6 }}>
+                {savedItems.slice(-5).map((item, i) => (
+                  <span key={i} className="tag" data-tone="emerald" style={{ whiteSpace: "normal" }}>
+                    <Check size={11} style={{ flex: "none" }} /> {item.title}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
     </div>
   );
 }

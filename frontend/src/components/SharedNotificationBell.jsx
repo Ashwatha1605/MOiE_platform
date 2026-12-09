@@ -88,112 +88,63 @@ export default function SharedNotificationBell({ onDeepLink }) {
         type="button"
         className="bell-btn"
         onClick={handleToggle}
-        aria-label="Shared Notification Bell"
-        title="Shared COE Hub & MOiE Notifications"
+        aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title="Shared COE Hub & MOiE notifications"
       >
         <Bell size={18} />
         {unread > 0 && <span className="bell-count">{unread > 99 ? "99+" : unread}</span>}
       </button>
 
       {open && (
-        <div className="bell-popover">
-          <div
-            style={{
-              padding: "14px 16px",
-              borderBottom: "1px solid var(--border-subtle)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 14 }}>
-              <Sparkles size={15} color="#4f46e5" />
-              <span>Notifications</span>
-              {unread > 0 && <span className="badge badge-indigo">{unread} new</span>}
+        <div className="bell-popover" role="dialog" aria-label="Notifications">
+          <div className="bp-head">
+            <div className="row" style={{ gap: 8 }}>
+              <Sparkles size={15} color="var(--violet-400)" />
+              <b>Notifications</b>
+              {unread > 0 && <span className="tag" data-tone="violet">{unread} new</span>}
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ padding: "5px 8px", fontSize: 12 }}
-                onClick={handleMarkAllRead}
-                disabled={loading || unread === 0}
-                title="Mark all as read"
-              >
-                <CheckCheck size={14} /> Read all
+            <div className="row" style={{ gap: 2 }}>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={handleMarkAllRead} disabled={loading || unread === 0} title="Mark all as read">
+                <CheckCheck size={13} /> Read all
               </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ padding: "5px 8px", fontSize: 12 }}
-                onClick={handleClearAll}
-                disabled={loading || items.length === 0}
-                title="Clear all notifications"
-              >
-                <Trash2 size={14} /> Clear
+              <button type="button" className="btn btn-ghost btn-xs" onClick={handleClearAll} disabled={loading || items.length === 0} title="Clear all notifications">
+                <Trash2 size={13} /> Clear
               </button>
             </div>
           </div>
 
           {items.length === 0 ? (
-            <div style={{ padding: 28, textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
-              All caught up! New COE Hub & MOiE mentoring updates appear here.
+            <div className="empty" style={{ padding: 28 }}>
+              <p>All caught up. New COE Hub &amp; MOiE mentoring updates appear here.</p>
             </div>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column" }}>
+            <div className="bell-list">
               {items.map((n) => {
                 const isUnread = n.status !== "READ";
                 return (
                   <div
                     key={n.id}
+                    className={`bell-item ${isUnread ? "unread" : ""}`}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => handleItemClick(n)}
-                    style={{
-                      padding: "12px 16px",
-                      borderBottom: "1px solid rgba(255,255,255,0.06)",
-                      background: isUnread ? "rgba(99,102,241,0.12)" : "transparent",
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "flex-start",
-                      justifyContent: "space-between",
-                      gap: 10,
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleItemClick(n);
+                      }
                     }}
                   >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        {isUnread && (
-                          <span
-                            style={{
-                              width: 7,
-                              height: 7,
-                              borderRadius: "50%",
-                              background: "#4f46e5",
-                              flexShrink: 0,
-                            }}
-                          />
-                        )}
-                        <span style={{ fontWeight: 600, fontSize: 13, color: "var(--text-primary)" }}>
-                          {n.title}
-                        </span>
+                    <div className="grow">
+                      <div className="row" style={{ gap: 7, flexWrap: "nowrap" }}>
+                        {isUnread && <span className="dot" data-tone="violet" aria-label="Unread" />}
+                        <span className="bell-title">{n.title}</span>
                       </div>
-                      {n.body && (
-                        <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.4 }}>
-                          {n.body}
-                        </p>
-                      )}
+                      {n.body && <p className="bell-body">{n.body}</p>}
                     </div>
-                    <button
-                      type="button"
-                      onClick={(e) => handleDismiss(n.id, e)}
-                      aria-label="Dismiss notification"
-                      style={{
-                        border: "none",
-                        background: "transparent",
-                        color: "#94a3b8",
-                        cursor: "pointer",
-                        padding: 2,
-                      }}
-                    >
+                    <button type="button" className="mini-btn" onClick={(e) => handleDismiss(n.id, e)} aria-label="Dismiss notification">
                       <X size={14} />
                     </button>
                   </div>

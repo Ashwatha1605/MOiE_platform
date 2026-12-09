@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from "react";
-import { Lock, ShieldCheck, Sparkles, UserCheck, ArrowRight } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Fingerprint, Lock, ShieldCheck, Sparkles, UserCheck } from "lucide-react";
 import { api, setStoredToken } from "../api/client";
+import AICore from "../ui/AICore";
+import { Avatar } from "../ui/Rank";
+import { Notice } from "../ui/Panel";
 
 export default function LoginPage({ onAuthenticated }) {
   const [email, setEmail] = useState("badari@qa.local");
   const [password, setPassword] = useState("password123");
+  const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [demoAccounts, setDemoAccounts] = useState([]);
-  const [coeLive, setCoeLive] = useState(false);
+  const [coeLive, setCoeLive] = useState(null); // null = still probing
 
   useEffect(() => {
     api
@@ -19,7 +23,7 @@ export default function LoginPage({ onAuthenticated }) {
         }
         setCoeLive(Boolean(res?.coe_hub_live));
       })
-      .catch(() => {});
+      .catch(() => setCoeLive(false));
   }, []);
 
   const performLogin = async (loginEmail, loginPassword) => {
@@ -42,111 +46,138 @@ export default function LoginPage({ onAuthenticated }) {
     performLogin(email, password);
   };
 
+  const linkLabel = coeLive === null ? "Probing…" : coeLive ? "Live bridge" : "Seeded fallback";
+  const linkTone = coeLive === null ? "slate" : coeLive ? "emerald" : "amber";
+
   return (
-    <div className="login-page">
-      <div className="login-shell">
-        <div className="login-hero">
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 24 }}>
-              <div className="brand-mark">M</div>
-              <div>
-                <div style={{ fontWeight: 800, fontSize: 18 }}>MOiE Platform</div>
-                <div style={{ fontSize: 12, color: "rgba(255,255,255,0.68)" }}>
-                  Personal AI Mentor & Team Intelligence
-                </div>
-              </div>
-            </div>
-            <h1 style={{ margin: "0 0 12px", fontSize: 28, lineHeight: 1.2, letterSpacing: "-0.02em" }}>
-              Zero duplicate logins. Strict personal privacy.
+    <div className="login-stage">
+      <div className="login-sky" aria-hidden="true">
+        <span className="login-stars" />
+        <span className="login-horizon" />
+        <span className="login-floor" />
+      </div>
+
+      {/* HUD frame */}
+      <div className="login-hud" aria-hidden="true">
+        <span className="c tl" />
+        <span className="c tr" />
+        <span className="c bl" />
+        <span className="c br" />
+        <span className="hud-tag tl-tag t-label">MOiE // Access terminal</span>
+        <span className="hud-tag br-tag t-label">Personal space isolated by design</span>
+      </div>
+
+      <div className="login-grid">
+        {/* ── Briefing ─────────────────────────────────────────────── */}
+        <section className="login-brief">
+          <div className="login-core">
+            <AICore size={196} state={loading ? "thinking" : "idle"} />
+          </div>
+          <div className="stack" style={{ gap: 14 }}>
+            <span className="eyebrow" data-tone="violet">
+              Personal AI mentor &amp; team intelligence
+            </span>
+            <h1 className="t-display">
+              Enter your
+              <br />
+              <span className="grad-text">command centre.</span>
             </h1>
-            <p style={{ margin: 0, fontSize: 14, color: "rgba(255,255,255,0.75)", lineHeight: 1.6 }}>
-              Sign in with your existing <strong>COE Hub</strong> credentials. Your tasks, DSRs,
-              Bugsy &amp; TestSmith work auto-sync into Career Coaching — while your Personal space
-              remains 100% private.
+            <p className="t-body" style={{ maxWidth: 460, fontSize: 15 }}>
+              Sign in with your <strong style={{ color: "var(--ink-1)" }}>COE Hub</strong> credentials. Your tasks, DSRs, Bugsy &amp;
+              TestSmith work flow into Career coaching — while your Personal space stays 100% private.
             </p>
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 28 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#a5f3fc" }}>
-              <ShieldCheck size={16} /> Hard DB &amp; API Personal Privacy Firewall
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#c4b5fd" }}>
-              <Sparkles size={16} /> 13-Dimension Multi-Visual Lead Onboarding Gate
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#6ee7b7" }}>
-              <Lock size={16} /> Closed-Loop iTransform Learning &amp; 15-Day Pulse
-            </div>
-          </div>
-        </div>
+          <ul className="sys-readout" aria-label="System status">
+            <li>
+              <span className="dot is-live" data-tone={linkTone} />
+              <span className="k">COE Hub link</span>
+              <span className="v" data-tone={linkTone}>{linkLabel}</span>
+            </li>
+            <li>
+              <ShieldCheck size={14} />
+              <span className="k">Privacy firewall</span>
+              <span className="v" data-tone="emerald">Enforced at DB &amp; API</span>
+            </li>
+            <li>
+              <Sparkles size={14} />
+              <span className="k">Career agent</span>
+              <span className="v" data-tone="amber">Unlocked by lead onboarding</span>
+            </li>
+          </ul>
+        </section>
 
-        <div className="login-form-panel">
-          <div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>Sign in with COE Hub</h2>
-              <span className={`status-chip ${coeLive ? "live" : "demo"}`}>
-                {coeLive ? "COE Hub Live" : "Seeded Fallback"}
+        {/* ── Auth panel ───────────────────────────────────────────── */}
+        <section className="login-panel panel is-glass" data-tone="violet" aria-labelledby="login-title">
+          {loading && <span className="scanbar" aria-hidden="true" />}
+
+          <header className="stack-sm" style={{ gap: 8 }}>
+            <div className="row-between">
+              <span className="eyebrow" data-tone="cyan">Authentication</span>
+              <span className={`status-chip ${coeLive ? "live" : coeLive === false ? "demo" : ""}`}>
+                {coeLive === null ? "Probing" : coeLive ? "COE Hub live" : "Seeded fallback"}
               </span>
             </div>
-            <p style={{ margin: 0, fontSize: 13, color: "var(--text-muted)" }}>
-              Reuses your COE Hub HS256 JWT identity automatically.
-            </p>
-          </div>
+            <h2 id="login-title" style={{ fontSize: "1.55rem", letterSpacing: "-0.02em" }}>Sign in with COE Hub</h2>
+            <p className="t-small">Reuses your COE Hub identity (HS256 JWT) — no second account.</p>
+          </header>
 
-          {error && (
-            <div
-              style={{
-                background: "rgba(244,63,94,0.16)",
-                color: "#fda4af",
-                border: "1px solid rgba(244,63,94,0.3)",
-                padding: "10px 12px",
-                borderRadius: 10,
-                fontSize: 13,
-                fontWeight: 600,
-              }}
-            >
-              {error}
-            </div>
-          )}
+          {error && <Notice kind="error">{error}</Notice>}
 
-          <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13, fontWeight: 600 }}>
+          <form onSubmit={handleSubmit} className="stack" style={{ gap: 14 }} aria-busy={loading}>
+            <label className="field-label">
               Email
               <input
                 type="email"
                 className="input-field"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                autoComplete="username"
                 required
               />
             </label>
-            <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13, fontWeight: 600 }}>
+            <label className="field-label">
               Password
-              <input
-                type="password"
-                className="input-field"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
+              <span style={{ position: "relative", display: "block" }}>
+                <input
+                  type={showPw ? "text" : "password"}
+                  className="input-field"
+                  style={{ paddingRight: 42 }}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon btn-xs"
+                  style={{ position: "absolute", right: 5, top: 7 }}
+                  onClick={() => setShowPw((v) => !v)}
+                  aria-label={showPw ? "Hide password" : "Show password"}
+                >
+                  {showPw ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </span>
             </label>
-            <button type="submit" className="btn btn-primary" style={{ padding: "11px 16px" }} disabled={loading}>
-              {loading ? "Authenticating..." : "Sign In"}
-              <ArrowRight size={15} />
+            <button type="submit" className="btn btn-primary" style={{ minHeight: 44, fontSize: 14 }} disabled={loading}>
+              <Fingerprint size={16} />
+              {loading ? "Authenticating…" : "Initiate sign-in"}
+              {!loading && <ArrowRight size={15} />}
             </button>
           </form>
 
           {demoAccounts.length > 0 && (
-            <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 14 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)", marginBottom: 8 }}>
-                Quick Demo Personas (when COE Hub :8000 is offline):
+            <div className="stack-sm" style={{ gap: 10, paddingTop: 14, borderTop: "1px solid var(--line-1)" }}>
+              <div className="row-between">
+                <span className="t-label">Select operator</span>
+                <span className="t-small">Demo personas · COE Hub offline</span>
               </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
+              <div className="persona-grid">
                 {demoAccounts.map((acc) => (
                   <button
                     key={acc.email}
                     type="button"
-                    className="btn btn-secondary"
-                    style={{ padding: "6px 10px", fontSize: 12 }}
+                    className="persona"
                     disabled={loading}
                     onClick={() => {
                       setEmail(acc.email);
@@ -154,17 +185,23 @@ export default function LoginPage({ onAuthenticated }) {
                       performLogin(acc.email, acc.password);
                     }}
                   >
-                    <UserCheck size={13} />
-                    <span>{acc.name}</span>
-                    <span className="badge badge-slate" style={{ fontSize: 10 }}>
-                      {acc.role === "project_lead" ? "Lead" : acc.role}
+                    <Avatar name={acc.name} size={30} tone={acc.role === "project_lead" ? "emerald" : "cyan"} />
+                    <span className="p-meta">
+                      <span className="p-name">{acc.name}</span>
+                      <span className="p-role">
+                        <UserCheck size={10} /> {acc.role === "project_lead" ? "Lead" : acc.role}
+                      </span>
                     </span>
                   </button>
                 ))}
               </div>
             </div>
           )}
-        </div>
+
+          <div className="row t-small" style={{ gap: 8 }}>
+            <Lock size={12} /> Your session token is kept on this device only
+          </div>
+        </section>
       </div>
     </div>
   );

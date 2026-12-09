@@ -14,7 +14,7 @@ echo.
 :: Check if COE Hub backend (:8000) is running
 powershell -NoProfile -Command "try { $c = New-Object System.Net.Sockets.TcpClient('127.0.0.1', 8000); $c.Close(); exit 0 } catch { exit 1 }" >nul 2>&1
 if %errorlevel%==0 (
-    echo [OK] COE Hub backend detected on http://localhost:8000 ^(Live Bridge Mode^)
+    echo [OK] COE Hub backend detected on http://10.10.23.13:8000 ^(Live Bridge Mode^)
 ) else (
     echo [INFO] COE Hub backend not detected on :8000 ^(will use Seeded Fallback until COE Hub starts^)
 )

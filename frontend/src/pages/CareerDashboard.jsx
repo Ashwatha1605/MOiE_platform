@@ -1,23 +1,15 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  Award,
   Bug,
-  CheckCircle2,
-  Circle,
   Clock,
   Flame,
   GraduationCap,
-  LayoutDashboard,
   Lock,
-  MessageSquare,
+  RefreshCw,
   Sparkles,
   Target,
-  TrendingUp,
 } from "lucide-react";
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
   Legend,
   PolarAngleAxis,
   PolarGrid,
@@ -26,37 +18,34 @@ import {
   RadarChart,
   ResponsiveContainer,
   Tooltip,
-  XAxis,
-  YAxis,
 } from "recharts";
 import { api } from "../api/client";
 import ActivityCalendarCard from "../components/ActivityCalendarCard";
 import ITransformCourseCard from "../components/ITransformCourseCard";
 import MentoringChat from "./MentoringChat";
+import { Empty, Loading, Metric, Notice, PageHead, Panel, PanelHead, SkeletonPage, Tag } from "../ui/Panel";
+import { RankEmblem } from "../ui/Rank";
+import { SegMeter } from "../ui/Meters";
+import AICore from "../ui/AICore";
+import Medal from "../ui/Medal";
+import { TOOLTIP_STYLE, AXIS_TICK, LEGEND_STYLE } from "../ui/chartTheme";
+import { deriveCareerAchievements, evaluationWindow } from "../lib/gamification";
+import { ActivityPanel, BadgeList, GoalSlider, InsightsStrip, PracticeList, SubmissionsTable, TrackCard } from "./career/parts";
 
-const DARK_TOOLTIP = {
-  backgroundColor: "#0f172a",
-  border: "1px solid rgba(255,255,255,0.1)",
-  borderRadius: 12,
-  color: "#ffffff",
-  fontSize: 12,
-  boxShadow: "0 12px 28px rgba(15,23,42,0.28)",
-};
+const XP_PER_LEVEL = 250; // matches the server's skill_rank progression (xp_points % 250)
 
-export default function CareerDashboard({ user, onSwitchPersonal }) {
-  const [subTab, setSubTab] = useState("dashboard"); // dashboard | chat
+export default function CareerDashboard({ user, section = "overview", onNavigate = () => {}, onSwitchPersonal }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [chartWindow, setChartWindow] = useState("monthly");
-  const [showRadar, setShowRadar] = useState(false);
+  const [seed, setSeed] = useState(null);
 
   const load = async () => {
     setLoading(true);
     setError("");
     try {
-      const res = await api.getDashboard("career");
-      setData(res);
+      setData(await api.getDashboard("career"));
     } catch (err) {
       setError(err.message || "Failed to load Career dashboard");
     } finally {
@@ -72,58 +61,53 @@ export default function CareerDashboard({ user, onSwitchPersonal }) {
     await api.togglePracticeTask(task.id, !task.is_completed);
     load();
   };
-
   const handleGoalProgress = async (goal, pct) => {
     await api.updateCareerGoalProgress(goal.id, pct);
     load();
   };
+  const askMentor = (text) => {
+    setSeed({ text, nonce: Date.now() });
+    onNavigate("mentor");
+  };
 
-  if (loading && !data) {
-    return <div className="card">Loading your Career Mentoring workspace...</div>;
-  }
+  const achievements = useMemo(() => deriveCareerAchievements(data), [data]);
 
-  if (error) {
-    return <div className="card" style={{ color: "#b91c1c" }}>{error}</div>;
-  }
+  if (loading && !data) return section === "mentor" ? <Loading label="Opening AI Mentor" /> : <SkeletonPage />;
 
-  if (data?.locked) {
+  if (error && !data) {
     return (
-      <div className="hero-banner" style={{ textAlign: "center", padding: "58px 32px" }}>
-        <div
-          style={{
-            width: 68,
-            height: 68,
-            borderRadius: 20,
-            background: "rgba(255,255,255,0.1)",
-            border: "1px solid rgba(255,255,255,0.18)",
-            margin: "0 auto 18px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Clock size={30} color="#fbbf24" />
-        </div>
-        <span className="badge badge-amber">Status: Awaiting Lead Onboarding</span>
-        <h1 className="hero-title" style={{ marginTop: 12 }}>
-          Your Project Lead is calibrating your Career Mentoring baseline
-        </h1>
-        <p className="hero-subtitle" style={{ maxWidth: 560, margin: "10px auto 26px", lineHeight: 1.65 }}>
-          {data.message} Once submitted, your Career Dashboard, Career Chat, Top 3 Growth Tracks,
-          and tailored iTransform courses will unlock automatically.
-        </p>
-        <div style={{ display: "flex", justifyContent: "center", gap: 12, flexWrap: "wrap" }}>
-          <button type="button" className="btn btn-emerald" onClick={onSwitchPersonal}>
-            <Lock size={15} /> Open My Private Personal Space
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={load}>
-            Refresh Status
-          </button>
-        </div>
+      <div className="stack">
+        <Notice kind="error">{error}</Notice>
+        <div><button type="button" className="btn btn-secondary" onClick={load}><RefreshCw size={14} /> Retry</button></div>
       </div>
     );
   }
 
+  /* ── Locked until lead onboarding ─────────────────────────────────── */
+  if (data?.locked) {
+    return (
+      <Panel hero tone="amber" className="locked-hero">
+        <AICore size={110} state="standby" label="Career agent standing by" />
+        <Tag tone="amber" icon={Clock}>Status · awaiting lead onboarding</Tag>
+        <h1 className="t-title" style={{ fontSize: "1.7rem", maxWidth: 640 }}>
+          Your Project Lead is calibrating your Career baseline
+        </h1>
+        <p className="t-body" style={{ maxWidth: 560 }}>
+          {data.message} Once submitted, your Career dashboard, Career chat, top 3 growth tracks and tailored iTransform courses unlock automatically.
+        </p>
+        <div className="row-wrap" style={{ justifyContent: "center" }}>
+          <button type="button" className="btn btn-emerald" onClick={onSwitchPersonal}>
+            <Lock size={15} /> Open my private Personal space
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={load}>
+            <RefreshCw size={14} /> Refresh status
+          </button>
+        </div>
+      </Panel>
+    );
+  }
+
+  /* ── Real data ────────────────────────────────────────────────────── */
   const tracks = data?.top_tracks || [];
   const courses = data?.itransform_courses || [];
   const coeTasks = data?.coe_telemetry?.tasks?.items || [];
@@ -132,7 +116,7 @@ export default function CareerDashboard({ user, onSwitchPersonal }) {
   const practiceTasks = data?.career_practice_tasks || [];
   const careerGoals = data?.career_goals || [];
   const rank = data?.skill_rank || { xp_points: 0, level: 1, badges: [] };
-  const xpProgress = Math.min(100, Math.round(((rank.xp_points % 250) / 250) * 100));
+  const xpPct = Math.round(((rank.xp_points % XP_PER_LEVEL) / XP_PER_LEVEL) * 100);
   const barSeries = data?.activity_chart?.[chartWindow] || [];
   const radarData = data?.radar_evolution || [];
   const calEvents = data?.calendar_events || [];
@@ -142,29 +126,25 @@ export default function CareerDashboard({ user, onSwitchPersonal }) {
   const completedCourses = courses.filter((c) => c.status === "completed").length;
   const todayStr = new Date().toISOString().slice(0, 10);
   const submittedDsrToday = (data?.coe_telemetry?.dsrs?.recent || []).some((d) => d.report_date === todayStr);
+  const nextDue = data?.onboarding_profile?.next_feedback_due_date;
+  const evalWin = evaluationWindow(nextDue);
+  const unlocked = achievements.filter((a) => a.unlocked);
 
   const submissionRows = [
-    {
-      id: "today-dsr",
-      task: "Daily Status Report (Today's DSR)",
-      type: "DSR",
-      due: todayStr,
-      status: submittedDsrToday ? "Submitted" : "Pending",
-      done: submittedDsrToday,
-    },
+    { id: "today-dsr", task: "Daily Status Report (today's DSR)", type: "DSR", due: todayStr, status: submittedDsrToday ? "Submitted" : "Pending", done: submittedDsrToday },
     ...coeTasks.slice(0, 5).map((t) => ({
       id: t.assignment_id,
       task: t.change_summary,
       type: t.task_type || "COE Task",
-      due: t.created_at ? t.created_at.slice(0, 10) : "Active Sprint",
-      status: t.status === "submitted" ? "Completed" : t.status === "in_progress" ? "In Progress" : "Pending",
+      due: t.created_at ? t.created_at.slice(0, 10) : "Active sprint",
+      status: t.status === "submitted" ? "Completed" : t.status === "in_progress" ? "In progress" : "Pending",
       done: t.status === "submitted",
     })),
     ...openRunCases.slice(0, 3).map((rc) => ({
       id: rc.run_case_id,
       task: `${rc.case_title} (${rc.run_name})`,
-      type: "TestSmith Run",
-      due: "Open Run",
+      type: "TestSmith run",
+      due: "Open run",
       status: rc.current_status,
       done: rc.current_status === "Passed",
     })),
@@ -178,450 +158,231 @@ export default function CareerDashboard({ user, onSwitchPersonal }) {
     })),
   ];
 
-  const r = 42;
-  const circ = 2 * Math.PI * r;
+  const activity = (
+    <ActivityPanel
+      series={barSeries}
+      windowMode={chartWindow}
+      setWindowMode={setChartWindow}
+      sub="COE Hub task assignments · TestSmith runs · DSRs"
+    />
+  );
 
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-      {/* Space-level Sub-Tabs: Career Dashboard | Career Chat */}
-      <div className="subtab-bar">
-        <div className="space-switcher">
-          <button
-            type="button"
-            className={`space-pill ${subTab === "dashboard" ? "active" : ""}`}
-            onClick={() => setSubTab("dashboard")}
-          >
-            <LayoutDashboard size={14} /> Career Dashboard
-          </button>
-          <button
-            type="button"
-            className={`space-pill ${subTab === "chat" ? "active" : ""}`}
-            onClick={() => setSubTab("chat")}
-          >
-            <MessageSquare size={14} /> Career Chat
-          </button>
-        </div>
-        <span className="badge badge-green">
-          <Sparkles size={12} /> Live Auto-Sync · Zero Manual Entry
-        </span>
-      </div>
+  const syncTag = <Tag tone="emerald" icon={Sparkles}>Live auto-sync · zero manual entry</Tag>;
 
-      {subTab === "chat" ? (
-        <MentoringChat scope="career" onActionExecuted={load} />
-      ) : (
-        <>
-          {/* 1. Aurora Hero Banner + Frosted Top 3 Growth Tracks */}
-          <div className="hero-banner">
-            <div className="hero-top">
-              <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <span className="badge badge-green">Career Agent Active</span>
-                  {data?.onboarding_profile?.experience_tier && (
-                    <span className="badge badge-indigo" style={{ textTransform: "capitalize" }}>
-                      {data.onboarding_profile.experience_tier} Tier
-                    </span>
-                  )}
-                </div>
-                <h1 className="hero-title" style={{ marginTop: 10 }}>
-                  Welcome back, {user?.name} — let's level up this week
-                </h1>
-                <p className="hero-subtitle">
-                  Tasks, DSRs, TestSmith runs &amp; approvals auto-sync from COE Hub to fuel your growth tracks.
-                </p>
-              </div>
-              <button type="button" className="btn btn-emerald" onClick={() => setSubTab("chat")}>
-                <MessageSquare size={15} /> Open Career Chat
-              </button>
-            </div>
+  /* ── Sections ─────────────────────────────────────────────────────── */
+  switch (section) {
+    case "mentor":
+      return <MentoringChat scope="career" onActionExecuted={load} seedPrompt={seed} onSeedConsumed={() => setSeed(null)} />;
 
-            <div className="track-grid">
-              {tracks.map((tr) => (
-                <div key={tr.id} className="hero-track-card">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontWeight: 700, fontSize: 14.5 }}>{tr.track_name}</span>
-                    <span className="badge badge-indigo">{tr.level_label}</span>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "rgba(255,255,255,0.78)" }}>
-                    <span>{tr.lessons_done}/{tr.lessons_total} lessons</span>
-                    <strong className="tabular">{tr.progress_pct}%</strong>
-                  </div>
-                  <div className="progress-bar-bg">
-                    <div className="progress-bar-fill" style={{ width: `${tr.progress_pct}%` }} />
-                  </div>
-                </div>
+    case "tracks":
+      return (
+        <div className="stack-lg">
+          <PageHead tone="cyan" eyebrow="Career · Growth tracks" title="Your growth tracks" sub="Top three skill gaps from your COE Hub work — progress updates automatically." actions={syncTag} />
+
+          {tracks.length === 0 ? (
+            <Panel tone="cyan"><Empty icon={Target} title="No tracks yet">Tracks are generated from your onboarding baseline and recent work.</Empty></Panel>
+          ) : (
+            <div className="grid-3 stagger">
+              {tracks.map((t, i) => (
+                <TrackCard key={t.id} track={t} index={i} tone={["cyan", "violet", "emerald"][i % 3]} />
               ))}
             </div>
-          </div>
+          )}
 
-          {/* Executive KPI Bento Strip */}
-          <div className="grid-4">
-            <div className="kpi-tile">
-              <div>
-                <div className="kpi-label">COE Tasks Done</div>
-                <div className="kpi-value" style={{ marginTop: 4 }}>
-                  {taskSummary.submitted}/{taskSummary.total}
+          <div className="split-1-2">
+            <Panel tone="amber">
+              <PanelHead eyebrow="Skill rank" title={`Level ${rank.level}`} sub="Driven by TesterSkillMarks, on-time DSRs, approvals & iTransform completions." />
+              <div className="row" style={{ gap: 20, alignItems: "center", flexWrap: "wrap" }}>
+                <RankEmblem level={rank.level} pct={xpPct} size={112} tone="amber" />
+                <div className="stack-sm grow" style={{ gap: 8, minWidth: 180 }}>
+                  <b className="t-metric">{rank.xp_points.toLocaleString()} XP</b>
+                  <SegMeter value={xpPct} segments={20} tone="amber" label="Progress to next level" />
+                  <span className="t-small">{XP_PER_LEVEL - (rank.xp_points % XP_PER_LEVEL)} XP to level {rank.level + 1}</span>
                 </div>
               </div>
-              <div className="kpi-icon" style={{ background: "rgba(99,102,241,0.16)", color: "#a5b4fc" }}>
-                <Target size={20} />
-              </div>
-            </div>
-            <div className="kpi-tile">
-              <div>
-                <div className="kpi-label">DSR Streak</div>
-                <div className="kpi-value" style={{ marginTop: 4 }}>{dsrStreak}d</div>
-              </div>
-              <div className="kpi-icon" style={{ background: "rgba(16,185,129,0.16)", color: "#6ee7b7" }}>
-                <Flame size={20} />
-              </div>
-            </div>
-            <div className="kpi-tile">
-              <div>
-                <div className="kpi-label">Bugs Reported</div>
-                <div className="kpi-value" style={{ marginTop: 4 }}>{bugsReported}</div>
-              </div>
-              <div className="kpi-icon" style={{ background: "rgba(244,63,94,0.16)", color: "#fda4af" }}>
-                <Bug size={20} />
-              </div>
-            </div>
-            <div className="kpi-tile">
-              <div>
-                <div className="kpi-label">iTransform Tracks</div>
-                <div className="kpi-value" style={{ marginTop: 4 }}>
-                  {completedCourses}/{courses.length}
-                </div>
-              </div>
-              <div className="kpi-icon" style={{ background: "rgba(245,158,11,0.16)", color: "#fcd34d" }}>
-                <GraduationCap size={20} />
-              </div>
-            </div>
-          </div>
+              <BadgeList badges={rank.badges?.length ? rank.badges : ["Career Agent Active"]} />
+            </Panel>
 
-          {/* 2. Tasks Completed Gradient Bar Chart (Coral) + 3. Skill Rank Ring, XP & Badges (Yellow) */}
-          <div className="grid-2">
-            <div className="card card-coral card-interactive">
-              <div className="card-header">
-                <div>
-                  <h3 className="card-title">Tasks Completed</h3>
-                  <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                    COE Hub TaskAssignments · TestSmith Runs · DSRs
-                  </div>
-                </div>
-                <div className="space-switcher">
-                  {["daily", "weekly", "monthly"].map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className={`space-pill ${chartWindow === mode ? "active" : ""}`}
-                      style={{ padding: "4px 10px", fontSize: 11, textTransform: "capitalize" }}
-                      onClick={() => setChartWindow(mode)}
-                    >
-                      {mode}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div style={{ width: "100%", height: 240 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={barSeries} barGap={4}>
-                    <defs>
-                      <linearGradient id="coralBar" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#fb7185" />
-                        <stop offset="100%" stopColor="#e11d48" />
-                      </linearGradient>
-                      <linearGradient id="indigoBar" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#818cf8" />
-                        <stop offset="100%" stopColor="#4f46e5" />
-                      </linearGradient>
-                      <linearGradient id="mintBar" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#34d399" />
-                        <stop offset="100%" stopColor="#059669" />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#a1a1aa" }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 11, fill: "#a1a1aa" }} axisLine={false} tickLine={false} />
-                    <Tooltip contentStyle={DARK_TOOLTIP} cursor={{ fill: "rgba(99,102,241,0.06)" }} />
-                    <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-                    <Bar dataKey="tasks" name="COE Tasks" fill="url(#coralBar)" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="test_runs" name="Test Runs" fill="url(#indigoBar)" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="dsrs" name="DSRs" fill="url(#mintBar)" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            <div className="card card-yellow card-interactive" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <div className="card-header" style={{ marginBottom: 0 }}>
-                <h3 className="card-title">Skill Rank, Points &amp; Badges</h3>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  style={{ padding: "5px 11px", fontSize: 11.5 }}
-                  onClick={() => setShowRadar((v) => !v)}
-                >
-                  {showRadar ? "Show Rank Ring" : "15-Day Skill Radar"}
-                </button>
-              </div>
-
-              {showRadar && radarData.length > 0 ? (
-                <div style={{ width: "100%", height: 228 }}>
+            <Panel tone="violet">
+              <PanelHead eyebrow="Skill evolution" title="15-day radar" sub="Baseline vs current self-assessed skill level" />
+              {radarData.length === 0 ? (
+                <Empty title="Radar builds after your first pulse" tone="violet">Complete a 15-day evaluation to see baseline vs current.</Empty>
+              ) : (
+                <div style={{ width: "100%", height: 280 }}>
                   <ResponsiveContainer width="100%" height="100%">
                     <RadarChart data={radarData}>
-                      <PolarGrid stroke="rgba(255,255,255,0.12)" />
-                      <PolarAngleAxis dataKey="skill" tick={{ fontSize: 10.5, fill: "#a1a1aa" }} />
-                      <PolarRadiusAxis domain={[0, 5]} tickCount={6} tick={{ fontSize: 9 }} />
-                      <Radar name="Baseline" dataKey="baseline" stroke="#94a3b8" fill="#94a3b8" fillOpacity={0.18} />
-                      <Radar name="Current" dataKey="current" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.35} />
-                      <Legend wrapperStyle={{ fontSize: 12 }} />
-                      <Tooltip contentStyle={DARK_TOOLTIP} />
+                      <PolarGrid stroke="rgba(140,160,255,0.16)" />
+                      <PolarAngleAxis dataKey="skill" tick={AXIS_TICK} />
+                      <PolarRadiusAxis domain={[0, 5]} tickCount={6} tick={{ fontSize: 9, fill: "#4a5578" }} />
+                      <Radar name="Baseline" dataKey="baseline" stroke="#6f7b9f" fill="#6f7b9f" fillOpacity={0.16} />
+                      <Radar name="Current" dataKey="current" stroke="#22d3ee" fill="#22d3ee" fillOpacity={0.3} />
+                      <Legend wrapperStyle={LEGEND_STYLE} />
+                      <Tooltip contentStyle={TOOLTIP_STYLE} />
                     </RadarChart>
                   </ResponsiveContainer>
                 </div>
-              ) : (
-                <>
-                  <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
-                    <svg viewBox="0 0 108 108" style={{ width: 112, height: 112, flexShrink: 0 }}>
-                      <defs>
-                        <linearGradient id="rankRingGrad" x1="0" y1="0" x2="1" y2="1">
-                          <stop offset="0%" stopColor="#f59e0b" />
-                          <stop offset="100%" stopColor="#ea580c" />
-                        </linearGradient>
-                      </defs>
-                      <circle cx="54" cy="54" r={r} fill="none" stroke="#272733" strokeWidth="10" />
-                      <circle
-                        cx="54"
-                        cy="54"
-                        r={r}
-                        fill="none"
-                        stroke="url(#rankRingGrad)"
-                        strokeWidth="10"
-                        strokeLinecap="round"
-                        strokeDasharray={circ}
-                        strokeDashoffset={circ * (1 - xpProgress / 100)}
-                        transform="rotate(-90 54 54)"
-                      />
-                      <text x="54" y="51" textAnchor="middle" fontSize="22" fontWeight="800" fill="#ffffff">
-                        L{rank.level}
-                      </text>
-                      <text x="54" y="67" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#fcd34d">
-                        {rank.xp_points} XP
-                      </text>
-                    </svg>
-
-                    <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 9 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, fontWeight: 700 }}>
-                        <span>Progress to Level {rank.level + 1}</span>
-                        <span className="tabular" style={{ color: "#d97706" }}>{xpProgress}%</span>
-                      </div>
-                      <div className="progress-bar-bg">
-                        <div
-                          className="progress-bar-fill"
-                          style={{ width: `${xpProgress}%`, background: "linear-gradient(90deg, #f59e0b, #f97316)" }}
-                        />
-                      </div>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
-                        {(rank.badges?.length ? rank.badges : ["Career Agent Active"]).map((b) => (
-                          <span key={b} className="badge badge-amber" style={{ padding: "5px 10px", fontSize: 11.5 }}>
-                            <Award size={12} /> {b}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: "auto" }}>
-                    Driven by COE Hub TesterSkillMarks, on-time DSRs, Bugsy/TestSmith approvals &amp; iTransform completions.
-                  </div>
-                </>
               )}
-            </div>
+            </Panel>
           </div>
 
-          {/* 4. Upcoming Submissions Auto-Ticking Table (Blue) + 5. Activity Calendar (Mint) */}
           <div className="grid-2">
-            <div className="card card-blue card-interactive">
-              <div className="card-header">
-                <div>
-                  <h3 className="card-title">Upcoming Submissions</h3>
-                  <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                    Auto-ticking COE Hub checklist + AI-suggested career stretch tasks
-                  </div>
-                </div>
-                <span className="badge badge-indigo">Auto-Tick</span>
-              </div>
-
-              <div style={{ overflowX: "auto" }}>
-                <table className="clean-table">
-                  <thead>
-                    <tr>
-                      <th>Task</th>
-                      <th>Type</th>
-                      <th>Due</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {submissionRows.map((row) => (
-                      <tr key={row.id}>
-                        <td>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <CheckCircle2 size={15} color={row.done ? "#10b981" : "#cbd5e1"} />
-                            <span style={{ fontWeight: 600 }}>{row.task}</span>
-                          </div>
-                        </td>
-                        <td><span className="badge badge-slate">{row.type}</span></td>
-                        <td style={{ fontSize: 12, color: "var(--text-muted)", whiteSpace: "nowrap" }}>{row.due}</td>
-                        <td>
-                          <span className={row.done ? "badge badge-green" : "badge badge-amber"}>
-                            {row.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {careerGoals.length > 0 && (
-                <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border-subtle)" }}>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)", marginBottom: 8 }}>
-                    Active Career Goals (Created via Onboarding or Career Chat)
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    {careerGoals.map((g) => (
-                      <div
-                        key={g.id}
-                        style={{
-                          padding: "9px 12px",
-                          borderRadius: 10,
-                          background: "#16161f",
-                          border: "1px solid var(--border-subtle)",
-                        }}
-                      >
-                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, fontWeight: 600 }}>
-                          <span>{g.title}</span>
-                          <span className="badge badge-indigo tabular">{g.progress_pct}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          step={5}
-                          value={g.progress_pct}
-                          onChange={(e) => handleGoalProgress(g, Number(e.target.value))}
-                          style={{ width: "100%", marginTop: 5 }}
-                        />
-                      </div>
-                    ))}
-                  </div>
+            <Panel tone="cyan">
+              <PanelHead eyebrow="Career goals" title="Active objectives" sub="Created in onboarding or Career chat. Drag to update progress." />
+              {careerGoals.length === 0 ? (
+                <Empty title="No career goals yet" tone="cyan">
+                  Ask MOiE in <button type="button" className="link-btn" onClick={() => onNavigate("mentor")}>AI Mentor</button> to set one.
+                </Empty>
+              ) : (
+                <div className="stack-sm" style={{ gap: 10 }}>
+                  {careerGoals.map((g) => <GoalSlider key={g.id} goal={g} onCommit={handleGoalProgress} />)}
                 </div>
               )}
-
-              {practiceTasks.length > 0 && (
-                <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border-subtle)" }}>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)", marginBottom: 8 }}>
-                    Daily Career Development Tasks (AI-Suggested · Tester-Confirmed)
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                    {practiceTasks.map((pt) => (
-                      <button
-                        key={pt.id}
-                        type="button"
-                        onClick={() => handleTogglePractice(pt)}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 9,
-                          padding: "8px 11px",
-                          borderRadius: 10,
-                          border: "1px solid var(--border-subtle)",
-                          background: pt.is_completed ? "rgba(16,185,129,0.12)" : "#15151e",
-                          cursor: "pointer",
-                          textAlign: "left",
-                          fontSize: 12.5,
-                          textDecoration: pt.is_completed ? "line-through" : "none",
-                          color: pt.is_completed ? "#6b7280" : "var(--text-primary)",
-                        }}
-                      >
-                        {pt.is_completed ? <CheckCircle2 size={15} color="#10b981" /> : <Circle size={15} color="#94a3b8" />}
-                        <span>{pt.title}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+            </Panel>
+            <Panel tone="emerald">
+              <PanelHead eyebrow="Daily practice" title="Development tasks" sub="AI-suggested · tester-confirmed" />
+              {practiceTasks.length === 0 ? (
+                <Empty title="No practice tasks" tone="emerald">MOiE will suggest drills as your tracks progress.</Empty>
+              ) : (
+                <PracticeList tasks={practiceTasks} onToggle={handleTogglePractice} />
               )}
-            </div>
+            </Panel>
+          </div>
+        </div>
+      );
 
+    case "operations":
+      return (
+        <div className="stack-lg">
+          <PageHead tone="cyan" eyebrow="Career · Operations" title="Operations feed" sub="Everything auto-ticking from COE Hub: submissions, throughput and your activity timeline." actions={syncTag} />
+          <div className="grid-4 stagger">
+            <Metric label="COE tasks done" value={`${taskSummary.submitted}/${taskSummary.total}`} tone="cyan" icon={Target} hint="submitted / assigned" />
+            <Metric label="DSR streak" value={dsrStreak} unit="d" tone="amber" icon={Flame} hint={submittedDsrToday ? "today's DSR filed" : "today's DSR pending"} />
+            <Metric label="Bugs reported" value={bugsReported} tone="rose" icon={Bug} hint="via Bugsy" />
+            <Metric label="Open test cases" value={openRunCases.length} tone="violet" icon={Target} hint="TestSmith runs" />
+          </div>
+          {activity}
+          <div className="split-2-1">
+            <Panel tone="cyan">
+              <PanelHead eyebrow="Upcoming submissions" title="Auto-tick checklist" tools={<Tag tone="cyan">Auto-tick</Tag>} />
+              <SubmissionsTable rows={submissionRows} />
+            </Panel>
             <ActivityCalendarCard
-              title="Activity Calendar"
-              subtitle="Color-coded DSR, task, blocker, course & milestone dots"
+              tone="violet"
+              eyebrow="Timeline"
+              title="Activity timeline"
+              subtitle="DSRs, tasks, blockers, courses & milestones"
               events={calEvents}
               legendKeys={["dsr_submitted", "task_completed", "blocker_reported", "course_due", "milestone"]}
             />
           </div>
+        </div>
+      );
 
-          {/* 6. Flagship Dark-Glass MOiE AI Insights Strip */}
-          <div
-            className="hero-banner"
-            style={{ padding: "22px 24px", borderRadius: 20 }}
-          >
-            <div className="card-header" style={{ marginBottom: 14 }}>
-              <h3 className="card-title" style={{ color: "#ffffff", display: "flex", alignItems: "center", gap: 8 }}>
-                <TrendingUp size={17} color="#34d399" /> MOiE AI Insights
-              </h3>
-              {data?.onboarding_profile?.next_feedback_due_date && (
-                <span className="badge badge-indigo">
-                  Next 15-Day Pulse: {data.onboarding_profile.next_feedback_due_date}
-                </span>
-              )}
-            </div>
-            <div className="grid-3">
-              <div className="hero-track-card">
-                <div style={{ fontSize: 12, fontWeight: 700, color: "#6ee7b7" }}>What You Learned</div>
-                {(insights.learned_highlights?.length
-                  ? insights.learned_highlights
-                  : ["Consistent DSR streak & reliable bug reproduction"]
-                ).map((x, i) => (
-                  <div key={i} style={{ fontSize: 12.5, color: "rgba(255,255,255,0.88)", lineHeight: 1.45 }}>• {x}</div>
-                ))}
-              </div>
-              <div className="hero-track-card">
-                <div style={{ fontSize: 12, fontWeight: 700, color: "#fcd34d" }}>Needs Improvement</div>
-                {(insights.improvement_areas?.length
-                  ? insights.improvement_areas
-                  : ["Close remaining automation skill gaps"]
-                ).map((x, i) => (
-                  <div key={i} style={{ fontSize: 12.5, color: "rgba(255,255,255,0.88)", lineHeight: 1.45 }}>• {x}</div>
-                ))}
-              </div>
-              <div className="hero-track-card">
-                <div style={{ fontSize: 12, fontWeight: 700, color: "#a5b4fc" }}>Next Action</div>
-                {(insights.next_suggestions?.length
-                  ? insights.next_suggestions
-                  : ["Launch your top recommended iTransform lab"]
-                ).map((x, i) => (
-                  <div key={i} style={{ fontSize: 12.5, color: "rgba(255,255,255,0.88)", lineHeight: 1.45 }}>• {x}</div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* iTransform Course Recommendations */}
-          {courses.length > 0 && (
-            <div className="card">
-              <div className="card-header">
-                <h3 className="card-title">Recommended iTransform Courses &amp; Assignments</h3>
-                <span className="badge badge-indigo">1-Click Deep-Link</span>
-              </div>
-              <div className="grid-3">
-                {courses.map((c) => (
-                  <ITransformCourseCard key={c.id} course={c} onUpdated={load} />
-                ))}
-              </div>
+    case "learning":
+      return (
+        <div className="stack-lg">
+          <PageHead tone="violet" eyebrow="Career · Learning" title="iTransform courses" sub="Courses and labs matched to your skill gaps. Launch with one click; progress syncs back." actions={<Tag tone="violet" icon={GraduationCap}>{completedCourses}/{courses.length} complete</Tag>} />
+          {courses.length === 0 ? (
+            <Panel tone="violet"><Empty icon={GraduationCap} title="No courses assigned yet" tone="violet">Courses are recommended after your lead completes onboarding.</Empty></Panel>
+          ) : (
+            <div className="grid-3 stagger">
+              {courses.map((c) => (
+                <ITransformCourseCard key={c.id} course={c} onUpdated={load} />
+              ))}
             </div>
           )}
-        </>
-      )}
-    </div>
-  );
+        </div>
+      );
+
+    case "overview":
+    default:
+      return (
+        <div className="stack-lg">
+          <PageHead
+            tone="cyan"
+            eyebrow="Career · Overview"
+            title={`Welcome back, ${user?.name?.split(" ")[0] || "operator"}.`}
+            sub="Tasks, DSRs, TestSmith runs & approvals auto-sync from COE Hub to fuel your growth tracks."
+            actions={
+              <button type="button" className="btn btn-primary" onClick={() => onNavigate("mentor")}>
+                <Sparkles size={15} /> Open AI Mentor
+              </button>
+            }
+          />
+
+          <div className="split-2-1 stagger">
+            <Panel hero tone="cyan" aria-label="Career profile">
+              <div className="operator">
+                <RankEmblem level={rank.level} pct={xpPct} size={124} tone="cyan" />
+                <div className="stack" style={{ gap: 14 }}>
+                  <div className="stack-sm" style={{ gap: 6 }}>
+                    <span className="eyebrow">Career profile</span>
+                    <div className="row-wrap">
+                      <Tag tone="emerald">Career agent active</Tag>
+                      {data?.onboarding_profile?.experience_tier && (
+                        <Tag tone="violet" style={{ textTransform: "capitalize" }}>{data.onboarding_profile.experience_tier} tier</Tag>
+                      )}
+                    </div>
+                    <div className="t-small">
+                      <b className="tabular" style={{ color: "var(--ink-1)" }}>{rank.xp_points.toLocaleString()} XP</b> · {XP_PER_LEVEL - (rank.xp_points % XP_PER_LEVEL)} to level {rank.level + 1}
+                    </div>
+                  </div>
+                  <SegMeter value={xpPct} segments={24} tone="cyan" size="lg" label="Progress to next level" />
+                  <BadgeList badges={rank.badges?.length ? rank.badges : ["Career Agent Active"]} />
+                </div>
+              </div>
+            </Panel>
+
+            <Panel tone="amber" aria-label="15-day evaluation">
+              <PanelHead eyebrow="15-day pulse" title={evalWin.known ? (evalWin.overdue ? "Evaluation overdue" : `${evalWin.daysLeft} days to go`) : "Not scheduled"} sub={nextDue ? `Next evaluation · ${nextDue}` : "Scheduled by your lead."} />
+              <SegMeter value={evalWin.pct} segments={15} tone="amber" label="15-day evaluation window" />
+              <div className="row-between">
+                <span className="t-label">Day {evalWin.elapsed} / 15</span>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate("tracks")}>View radar</button>
+              </div>
+            </Panel>
+          </div>
+
+          <div className="grid-4 stagger">
+            <Metric label="COE tasks done" value={`${taskSummary.submitted}/${taskSummary.total}`} tone="cyan" icon={Target} hint="submitted / assigned" />
+            <Metric label="DSR streak" value={dsrStreak} unit="d" tone="amber" icon={Flame} hint="consecutive on-time reports" />
+            <Metric label="Bugs reported" value={bugsReported} tone="rose" icon={Bug} hint="via Bugsy" />
+            <Metric label="iTransform" value={`${completedCourses}/${courses.length}`} tone="violet" icon={GraduationCap} hint="courses complete" />
+          </div>
+
+          <Panel tone="cyan">
+            <PanelHead
+              eyebrow="Growth tracks"
+              title="Top 3 focus areas"
+              tools={<button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate("tracks")}>All tracks</button>}
+            />
+            {tracks.length === 0 ? (
+              <Empty icon={Target} title="No tracks yet" tone="cyan">Tracks are generated from your onboarding baseline.</Empty>
+            ) : (
+              <div className="grid-3">
+                {tracks.map((t, i) => <TrackCard key={t.id} track={t} index={i} tone={["cyan", "violet", "emerald"][i % 3]} />)}
+              </div>
+            )}
+          </Panel>
+
+          <div className="split-2-1">
+            {activity}
+            <Panel tone="amber">
+              <PanelHead eyebrow="Achievements" title={`${unlocked.length} / ${achievements.length} unlocked`} />
+              <div className="medal-row">
+                {achievements.map((a) => <Medal key={a.id} item={a} />)}
+              </div>
+              <span className="t-small">Unlocks come from your COE Hub data and server-awarded badges.</span>
+            </Panel>
+          </div>
+
+          <InsightsStrip insights={insights} nextDue={nextDue} askMentor={askMentor} />
+
+          <Panel tone="cyan">
+            <PanelHead eyebrow="Upcoming submissions" title="Auto-tick checklist" sub="COE Hub checklist + AI-suggested stretch tasks" tools={<Tag tone="cyan">Auto-tick</Tag>} />
+            <SubmissionsTable rows={submissionRows} />
+          </Panel>
+        </div>
+      );
+  }
 }

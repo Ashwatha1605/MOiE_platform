@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Award, CheckCircle2, ExternalLink, Sliders } from "lucide-react";
 import { api } from "../api/client";
+import { Bar } from "../ui/Meters";
 
 export default function ITransformCourseCard({ course, isLeadView = false, onUpdated }) {
   const [editing, setEditing] = useState(false);
@@ -49,93 +50,47 @@ export default function ITransformCourseCard({ course, isLeadView = false, onUpd
   const completed = course.status === "completed";
 
   return (
-    <div
-      style={{
-        padding: "13px 15px",
-        borderRadius: 13,
-        border: completed ? "1px solid rgba(16,185,129,0.38)" : "1px solid var(--border-subtle)",
-        background: completed ? "rgba(16,185,129,0.09)" : "#15151d",
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-      }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            <span style={{ fontWeight: 700, fontSize: 13 }}>{course.title}</span>
-            <span className="badge badge-slate" style={{ textTransform: "capitalize" }}>
-              {course.course_type}
-            </span>
-            <span className="badge badge-indigo" style={{ textTransform: "capitalize" }}>
-              {course.level}
-            </span>
+    <div className={`course-card ${completed ? "is-done" : ""}`} data-tone={completed ? "emerald" : "violet"}>
+      <div className="course-top">
+        <div className="stack-sm grow" style={{ gap: 6 }}>
+          <b className="course-title">{course.title}</b>
+          <div className="row-wrap" style={{ gap: 6 }}>
+            <span className="tag" data-tone="slate" style={{ textTransform: "capitalize" }}>{course.course_type}</span>
+            <span className="tag" data-tone="violet" style={{ textTransform: "capitalize" }}>{course.level}</span>
+            {completed && (
+              <span className="tag" data-tone="emerald"><Award size={11} /> Completed</span>
+            )}
           </div>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 3 }}>
+          <span className="t-small">
             {course.lessons_completed}/{course.total_lessons} lessons · {course.progress_pct}% complete
             {course.due_date ? ` · Due ${course.due_date}` : ""}
-          </div>
-        </div>
-
-        <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-          {!isLeadView && (
-            <>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ padding: "6px 9px", fontSize: 11 }}
-                onClick={() => setEditing((v) => !v)}
-                title="Update lesson progress or certificate (fallback mode)"
-              >
-                <Sliders size={12} /> Progress
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ padding: "6px 11px", fontSize: 12 }}
-                onClick={handleLaunch}
-                disabled={busy}
-              >
-                {completed ? "Review" : "Launch"} <ExternalLink size={12} />
-              </button>
-            </>
-          )}
-          {isLeadView && !completed && (
-            <button
-              type="button"
-              className="btn btn-emerald"
-              style={{ padding: "6px 10px", fontSize: 11 }}
-              onClick={handleVerify}
-              disabled={busy}
-            >
-              <CheckCircle2 size={12} /> Verify Done
-            </button>
-          )}
-          {completed && (
-            <span className="badge badge-green">
-              <Award size={12} /> Completed
-            </span>
-          )}
+          </span>
         </div>
       </div>
 
-      <div className="progress-bar-bg">
-        <div className="progress-bar-fill" style={{ width: `${course.progress_pct}%` }} />
+      <Bar value={course.progress_pct} tone={completed ? "emerald" : "violet"} thin label={`${course.title} progress`} />
+
+      <div className="row-wrap" style={{ gap: 6 }}>
+        {!isLeadView && (
+          <>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing((v) => !v)} aria-expanded={editing} title="Update lesson progress or certificate (fallback mode)">
+              <Sliders size={12} /> Progress
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleLaunch} disabled={busy}>
+              {completed ? "Review" : "Launch"} <ExternalLink size={12} />
+            </button>
+          </>
+        )}
+        {isLeadView && !completed && (
+          <button type="button" className="btn btn-emerald btn-sm" onClick={handleVerify} disabled={busy}>
+            <CheckCircle2 size={12} /> Verify done
+          </button>
+        )}
       </div>
 
       {editing && (
-        <form
-          onSubmit={handleSaveProgress}
-          style={{
-            background: "#1c1c26",
-            padding: 10,
-            borderRadius: 10,
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-          }}
-        >
-          <label style={{ fontSize: 12, fontWeight: 600 }}>
+        <form onSubmit={handleSaveProgress} className="composer-box">
+          <label className="field-label">
             Lessons completed: {lessonsDone} / {course.total_lessons}
             <input
               type="range"
@@ -146,20 +101,10 @@ export default function ITransformCourseCard({ course, isLeadView = false, onUpd
               style={{ width: "100%" }}
             />
           </label>
-          <input
-            className="input-field"
-            style={{ padding: "6px 10px", fontSize: 12 }}
-            placeholder="Optional certificate URL..."
-            value={certUrl}
-            onChange={(e) => setCertUrl(e.target.value)}
-          />
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
-            <button type="button" className="btn btn-secondary" style={{ padding: "5px 10px", fontSize: 12 }} onClick={() => setEditing(false)}>
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-primary" style={{ padding: "5px 10px", fontSize: 12 }} disabled={busy}>
-              Save Progress
-            </button>
+          <input className="input-field compact" style={{ width: "100%" }} placeholder="Optional certificate URL…" value={certUrl} onChange={(e) => setCertUrl(e.target.value)} aria-label="Certificate URL" />
+          <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Save progress</button>
           </div>
         </form>
       )}
