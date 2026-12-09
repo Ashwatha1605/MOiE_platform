@@ -1,0 +1,449 @@
+/* ==========================================================================
+   BASE — reset, environment, typography, keyframes, accessibility switches
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-1);
+  background: var(--void);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  overflow-x: hidden;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--ink-1);
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--cyan-300);
+}
+
+::selection {
+  background: rgba(var(--violet-rgb), 0.45);
+  color: #fff;
+}
+
+/* Keyboard focus is always visible; pointer focus stays quiet. */
+:focus-visible {
+  outline: 2px solid var(--cyan-400);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+/* ── Typography roles ──────────────────────────────────────────────────── */
+.t-display {
+  font-family: var(--font-display);
+  font-size: clamp(1.7rem, 1.2rem + 1.6vw, 2.6rem);
+  line-height: 1.04;
+  letter-spacing: -0.028em; /* large type tracks tighter */
+  font-weight: 700;
+}
+.t-title {
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  line-height: 1.2;
+  letter-spacing: -0.012em;
+  font-weight: 600;
+}
+.t-body {
+  font-size: 0.875rem;
+  line-height: 1.6;
+  letter-spacing: 0;
+  color: var(--ink-2);
+}
+.t-small {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  letter-spacing: 0.005em; /* small type tracks looser */
+  color: var(--ink-3);
+}
+/* Technical label: HUD caps */
+.t-label {
+  font-family: var(--font-hud);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  line-height: 1.2;
+}
+/* Metric numerals */
+.t-metric {
+  font-family: var(--font-hud);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+.t-code {
+  font-family: var(--font-tech);
+  letter-spacing: 0.08em;
+}
+
+.muted {
+  color: var(--ink-3);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── Scrollbars ── */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(140, 160, 255, 0.22) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(140, 160, 255, 0.2);
+  border-radius: var(--r-pill);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(140, 160, 255, 0.38);
+}
+
+/* ── Ambient environment (fixed, GPU-only motion) ──────────────────────── */
+.ambient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(1200px 700px at 8% -10%, rgba(var(--violet-rgb), 0.16), transparent 60%),
+    radial-gradient(1000px 640px at 100% 108%, rgba(var(--cyan-rgb), 0.1), transparent 60%),
+    linear-gradient(180deg, var(--space-0), var(--void) 70%);
+}
+.ambient::before {
+  /* technical grid, faded at the edges */
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(140, 160, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(140, 160, 255, 0.045) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 20%, transparent 78%);
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 20%, transparent 78%);
+}
+.ambient .blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(80px);
+  opacity: 0.5;
+  will-change: transform;
+}
+.ambient .blob.b1 {
+  width: 520px;
+  height: 520px;
+  left: -140px;
+  top: 12%;
+  background: rgba(var(--violet-rgb), 0.22);
+  animation: drift-a 46s ease-in-out infinite alternate;
+}
+.ambient .blob.b2 {
+  width: 480px;
+  height: 480px;
+  right: -120px;
+  bottom: 4%;
+  background: rgba(var(--cyan-rgb), 0.12);
+  animation: drift-b 58s ease-in-out infinite alternate;
+}
+
+/* ── Keyframes ─────────────────────────────────────────────────────────── */
+@keyframes drift-a {
+  to {
+    transform: translate3d(120px, 60px, 0) scale(1.1);
+  }
+}
+@keyframes drift-b {
+  to {
+    transform: translate3d(-140px, -50px, 0) scale(1.08);
+  }
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes spin-rev {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.045);
+  }
+}
+@keyframes seg-in {
+  from {
+    opacity: 0.1;
+    transform: scaleY(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+@keyframes scan {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes ripple {
+  from {
+    transform: scale(0.7);
+    opacity: 0.55;
+  }
+  to {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+@keyframes float-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.9);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -28px, 0) scale(1.05);
+  }
+}
+@keyframes unlock-burst {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+@keyframes check-pop {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+/* Page transition wrapper. Short + critically damped so it never feels slow. */
+/* `backwards`, not `both`: a forwards-filled transform would make this element the containing
+   block for position:fixed descendants (modals), pinning them inside the page instead of the viewport. */
+.page-enter {
+  animation: page-in var(--t-base) var(--ease-out) backwards;
+}
+
+/* Stagger children for a composed entrance (max ~8 steps) */
+.stagger > * {
+  animation: rise-in var(--t-slow) var(--ease-out) backwards;
+}
+.stagger > *:nth-child(1) { animation-delay: 0ms; }
+.stagger > *:nth-child(2) { animation-delay: 50ms; }
+.stagger > *:nth-child(3) { animation-delay: 100ms; }
+.stagger > *:nth-child(4) { animation-delay: 150ms; }
+.stagger > *:nth-child(5) { animation-delay: 200ms; }
+.stagger > *:nth-child(6) { animation-delay: 250ms; }
+.stagger > *:nth-child(7) { animation-delay: 300ms; }
+.stagger > *:nth-child(8) { animation-delay: 350ms; }
+
+/* ── Accessibility switches ────────────────────────────────────────────── */
+
+/* Reduced motion = gentler, not absent: keep opacity/colour feedback, drop travel & loops. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+  .page-enter,
+  .stagger > * {
+    animation: fade-in 160ms ease both !important;
+    animation-delay: 0ms !important;
+  }
+  .ambient .blob {
+    animation: none !important;
+  }
+  .spin {
+    animation: spin 1.6s linear infinite !important; /* spinners are state, keep them */
+  }
+  .seg.on {
+    animation: none !important;
+  }
+  /* fills still communicate state; make them instant rather than animated */
+  .bar > i,
+  .ring-svg .val,
+  .rank-emblem .xp-arc,
+  .mentor-scroll {
+    transition-duration: 0.001ms !important;
+  }
+  .thinking .bars i,
+  .msg,
+  .login-stars {
+    animation: none !important;
+  }
+}
+
+/* Reduced transparency = frostier, solid-er surfaces. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .rail,
+  .topbar,
+  .panel.is-glass,
+  .modal-sheet,
+  .bell-popover,
+  .toast {
+    background: var(--space-2) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .ambient .blob {
+    display: none;
+  }
+}
+
+/* Higher contrast = near-solid backgrounds + defined borders. */
+@media (prefers-contrast: more) {
+  :root {
+    --line-1: rgba(190, 205, 255, 0.34);
+    --line-2: rgba(190, 205, 255, 0.5);
+    --line-3: rgba(190, 205, 255, 0.75);
+    --ink-2: #cfd8f0;
+    --ink-3: #aab5d6;
+  }
+  .panel,
+  .rail,
+  .topbar {
+    background: var(--space-1) !important;
+  }
+}

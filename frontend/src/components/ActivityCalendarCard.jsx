@@ -1,26 +1,45 @@
 import React, { useMemo, useState } from "react";
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
+import { Panel, PanelHead } from "../ui/Panel";
+import { daysUntil, localIso } from "../lib/gamification";
 
-const DOT_PALETTE = {
-  dsr_submitted: { color: "#10b981", label: "DSR" },
-  task_completed: { color: "#4f46e5", label: "Task" },
-  blocker_reported: { color: "#ef4444", label: "Blocker" },
-  course_due: { color: "#f59e0b", label: "Course" },
-  milestone: { color: "#7c3aed", label: "Milestone" },
-  goal_target: { color: "#7c3aed", label: "Target Date" },
-  reflection: { color: "#10b981", label: "Reflection" },
-  standup: { color: "#4f46e5", label: "Standup" },
-  wsr: { color: "#f59e0b", label: "WSR" },
-  feedback: { color: "#10b981", label: "15d Pulse" },
+/**
+ * MISSION TIMELINE
+ * A month grid for scanning + an "upcoming" spine for what is next.
+ * Same props as the previous calendar card, so every caller keeps working.
+ */
+const DOT = {
+  dsr_submitted: { color: "var(--emerald-400)", label: "DSR" },
+  task_completed: { color: "var(--cyan-400)", label: "Task" },
+  blocker_reported: { color: "var(--rose-400)", label: "Blocker" },
+  course_due: { color: "var(--amber-400)", label: "Course due" },
+  milestone: { color: "var(--violet-400)", label: "Milestone" },
+  goal_target: { color: "var(--violet-400)", label: "Mission deadline" },
+  objective_due: { color: "var(--amber-400)", label: "Objective due" },
+  objective_done: { color: "var(--cyan-400)", label: "Objective cleared" },
+  reflection: { color: "var(--emerald-400)", label: "Weekly review" },
+  standup: { color: "var(--cyan-400)", label: "Standup" },
+  wsr: { color: "var(--amber-400)", label: "WSR cut-off" },
+  feedback: { color: "var(--emerald-400)", label: "15-day pulse" },
 };
 
 const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
+function relLabel(iso) {
+  const n = daysUntil(iso);
+  if (n === 0) return "Today";
+  if (n === 1) return "Tomorrow";
+  if (n > 1) return `In ${n} days`;
+  return `${-n}d ago`;
+}
+
 export default function ActivityCalendarCard({
-  title = "Activity Calendar",
+  title = "Timeline",
   subtitle = "",
   events = [],
   legendKeys = ["dsr_submitted", "task_completed", "blocker_reported", "milestone"],
+  tone = "emerald",
+  eyebrow = "Timeline",
 }) {
   const now = new Date();
   const [viewYear, setViewYear] = useState(now.getFullYear());
@@ -40,6 +59,15 @@ export default function ActivityCalendarCard({
     return map;
   }, [events]);
 
+  const upcoming = useMemo(() => {
+    const today = localIso();
+    return (events || [])
+      .filter((e) => e.date && e.date >= today)
+      .map((e) => ({ ...e, types: e.types || (e.type ? [e.type] : []) }))
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, 6);
+  }, [events]);
+
   const monthCells = useMemo(() => {
     const first = new Date(viewYear, viewMonth, 1);
     const startWeekday = first.getDay();
@@ -53,13 +81,8 @@ export default function ActivityCalendarCard({
     return cells;
   }, [viewYear, viewMonth]);
 
-  const monthLabel = new Date(viewYear, viewMonth, 1).toLocaleString("en-US", {
-    month: "long",
-    year: "numeric",
-  });
-  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
-    now.getDate()
-  ).padStart(2, "0")}`;
+  const monthLabel = new Date(viewYear, viewMonth, 1).toLocaleString("en-US", { month: "long", year: "numeric" });
+  const todayIso = localIso(now);
 
   const shiftMonth = (delta) => {
     const next = new Date(viewYear, viewMonth + delta, 1);
@@ -71,34 +94,34 @@ export default function ActivityCalendarCard({
   const selectedInfo = selectedDay ? eventsByDate[selectedDay] : null;
 
   return (
-    <div className="card card-mint" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="card-header" style={{ marginBottom: 0 }}>
-        <div>
-          <h3 className="card-title" style={{ display: "flex", alignItems: "center", gap: 7 }}>
-            <CalendarIcon size={16} color="#10b981" /> {title}
-          </h3>
-          {subtitle && <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>{subtitle}</div>}
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-          <button type="button" className="btn btn-ghost" style={{ padding: 5 }} onClick={() => shiftMonth(-1)}>
-            <ChevronLeft size={15} />
-          </button>
-          <span style={{ fontSize: 12, fontWeight: 700, minWidth: 108, textAlign: "center" }}>{monthLabel}</span>
-          <button type="button" className="btn btn-ghost" style={{ padding: 5 }} onClick={() => shiftMonth(1)}>
-            <ChevronRight size={15} />
-          </button>
-        </div>
-      </div>
+    <Panel tone={tone} className="stack">
+      <PanelHead
+        eyebrow={eyebrow}
+        title={title}
+        sub={subtitle}
+        tools={
+          <div className="row" style={{ gap: 2 }}>
+            <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => shiftMonth(-1)} aria-label="Previous month">
+              <ChevronLeft size={16} />
+            </button>
+            <span className="t-label" style={{ minWidth: 118, textAlign: "center", color: "var(--ink-1)" }}>
+              {monthLabel}
+            </span>
+            <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => shiftMonth(1)} aria-label="Next month">
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        }
+      />
 
-      {/* Calendar Grid */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 4, textAlign: "center" }}>
+      <div className="cal-grid" role="grid" aria-label={monthLabel}>
         {WEEKDAYS.map((w) => (
-          <div key={w} style={{ fontSize: 11, fontWeight: 700, color: "var(--text-muted)", paddingBottom: 4 }}>
+          <div key={w} className="cal-dow t-label">
             {w}
           </div>
         ))}
         {monthCells.map((cell, idx) => {
-          if (!cell) return <div key={`empty-${idx}`} />;
+          if (!cell) return <div key={`e-${idx}`} />;
           const info = eventsByDate[cell.iso];
           const isToday = cell.iso === todayIso;
           const isSelected = cell.iso === selectedDay;
@@ -107,88 +130,77 @@ export default function ActivityCalendarCard({
             <button
               key={cell.iso}
               type="button"
-              onClick={() => setSelectedDay(cell.iso)}
-              style={{
-                border: isSelected
-                  ? "1.5px solid #10b981"
-                  : isToday
-                  ? "1.5px solid #818cf8"
-                  : "1px solid rgba(255,255,255,0.05)",
-                background: isSelected
-                  ? "rgba(16,185,129,0.20)"
-                  : isToday
-                  ? "rgba(99,102,241,0.22)"
-                  : "#16161e",
-                borderRadius: 9,
-                padding: "6px 2px 5px",
-                cursor: "pointer",
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                gap: 3,
-                minHeight: 38,
-              }}
+              className={`cal-cell ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""} ${dotTypes.length ? "has-events" : ""}`}
+              onClick={() => setSelectedDay(isSelected ? null : cell.iso)}
+              aria-label={`${cell.iso}${dotTypes.length ? `, ${dotTypes.length} event type(s)` : ""}`}
+              aria-pressed={isSelected}
             >
-              <span style={{ fontSize: 12, fontWeight: isToday ? 800 : 600, color: "var(--text-primary)" }}>
-                {cell.day}
-              </span>
-              <div style={{ display: "flex", gap: 3, minHeight: 6 }}>
+              <span className="cal-num">{cell.day}</span>
+              <span className="cal-dots">
                 {dotTypes.slice(0, 3).map((t) => (
-                  <span
-                    key={t}
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: "50%",
-                      background: DOT_PALETTE[t]?.color || "#64748b",
-                    }}
-                  />
+                  <i key={t} style={{ background: DOT[t]?.color || "var(--ink-3)" }} />
                 ))}
-              </div>
+              </span>
             </button>
           );
         })}
       </div>
 
-      {/* Selected Day Strip */}
       {selectedDay && (
-        <div
-          style={{
-            background: "#16161e",
-            borderRadius: 10,
-            padding: "8px 11px",
-            fontSize: 12,
-            border: "1px solid var(--border-subtle)",
-          }}
-        >
-          <strong>{selectedDay}:</strong>{" "}
-          {selectedInfo ? (
-            <span>
-              {selectedInfo.labels.length > 0
-                ? selectedInfo.labels.join(" · ")
-                : Array.from(selectedInfo.types)
-                    .map((t) => DOT_PALETTE[t]?.label || t)
-                    .join(", ")}
-            </span>
-          ) : (
-            <span style={{ color: "var(--text-muted)" }}>No recorded events on this date.</span>
-          )}
+        <div className="cal-detail" role="status">
+          <b className="t-metric" style={{ fontSize: 14 }}>{selectedDay}</b>
+          <span>
+            {selectedInfo ? (
+              selectedInfo.labels.length > 0 ? (
+                selectedInfo.labels.join(" · ")
+              ) : (
+                Array.from(selectedInfo.types)
+                  .map((t) => DOT[t]?.label || t)
+                  .join(", ")
+              )
+            ) : (
+              <span className="muted">No recorded events on this date.</span>
+            )}
+          </span>
         </div>
       )}
 
-      {/* Legend */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, fontSize: 11, color: "var(--text-secondary)", paddingTop: 2 }}>
+      {upcoming.length > 0 && (
+        <div>
+          <div className="t-label" style={{ marginBottom: 10 }}>
+            <CalendarDays size={12} style={{ verticalAlign: -1, marginRight: 6 }} />
+            Next on the timeline
+          </div>
+          <ol className="tl-spine">
+            {upcoming.map((e, i) => {
+              const t = e.types[0];
+              return (
+                <li key={`${e.date}-${i}`} className="tl-item" style={{ "--node": DOT[t]?.color || "var(--ink-3)" }}>
+                  <span className="tl-node" />
+                  <div className="grow">
+                    <div className="tl-title">{e.label || DOT[t]?.label || "Event"}</div>
+                    <div className="tl-sub">
+                      {e.date} · {relLabel(e.date)} · {DOT[t]?.label || t}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+
+      <div className="row-wrap" style={{ gap: 14 }}>
         {legendKeys.map((k) => {
-          const item = DOT_PALETTE[k];
+          const item = DOT[k];
           if (!item) return null;
           return (
-            <span key={k} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-              <span style={{ width: 8, height: 8, borderRadius: "50%", background: item.color }} />
-              {item.label}
+            <span key={k} className="legend-key">
+              <i style={{ background: item.color }} /> {item.label}
             </span>
           );
         })}
       </div>
-    </div>
+    </Panel>
   );
 }
