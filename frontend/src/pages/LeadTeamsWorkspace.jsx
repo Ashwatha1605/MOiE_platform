@@ -1,17 +1,9 @@
 import React, { useEffect, useState } from "react";
-import {
-  BellRing,
-  CheckCircle2,
-  RefreshCw,
-  ShieldCheck,
-  ShieldAlert,
-  TrendingUp,
-  UserPlus,
-  Users,
-} from "lucide-react";
+import { BellRing, CheckCircle2, RefreshCw, ShieldCheck, ShieldAlert, TrendingUp, UserPlus, Users } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../api/client";
 import OnboardingModal from "../components/OnboardingModal";
+import WidgetBoard from "../ui/WidgetBoard";
 import Feedback15DayModal from "../components/Feedback15DayModal";
 import CrewCard, { badgeTone, roleLine } from "./teams/CrewCard";
 import MemberDetail from "./teams/MemberDetail";
@@ -23,6 +15,7 @@ import { AXIS_TICK, ChartGradients, CURSOR_FILL, GRID_STROKE, LEGEND_STYLE, TOOL
 import { daysUntil, shortDate } from "../lib/gamification";
 
 export default function LeadTeamsWorkspace({
+  userId,
   section = "overview",
   onNavigate = () => {},
   initialOnboardTesterId,
@@ -79,7 +72,11 @@ export default function LeadTeamsWorkspace({
     setSyncing(true);
     try {
       const res = await api.syncRoster();
-      toast.push({ kind: "success", title: "Roster synced", body: `Synced ${res.synced_projects} project(s) from COE Hub (${res.source}).` });
+      toast.push({
+        kind: "success",
+        title: "Roster synced",
+        body: `Synced ${res.synced_projects} project(s) from COE Hub (${res.source}).`,
+      });
       await loadOverview();
     } catch (err) {
       setError(err.message || "Roster sync failed");
@@ -139,11 +136,19 @@ export default function LeadTeamsWorkspace({
     </>
   );
 
-  const privacyTag = <Tag tone="emerald" icon={ShieldCheck}>Career data only · personal space isolated</Tag>;
+  const privacyTag = (
+    <Tag tone="emerald" icon={ShieldCheck}>
+      Career data only · personal space isolated
+    </Tag>
+  );
 
   const feedback = (
     <>
-      {error && <Notice kind="error" onClose={() => setError("")}>{error}</Notice>}
+      {error && (
+        <Notice kind="error" onClose={() => setError("")}>
+          {error}
+        </Notice>
+      )}
     </>
   );
 
@@ -172,7 +177,11 @@ export default function LeadTeamsWorkspace({
           projectId={feedbackModal.projectId}
           onClose={() => setFeedbackModal(null)}
           onSubmitted={(res) => {
-            toast.push({ kind: "success", title: `15-day cycle #${res.cycle_number} saved`, body: `Next pulse due ${res.next_feedback_due_date}.` });
+            toast.push({
+              kind: "success",
+              title: `15-day cycle #${res.cycle_number} saved`,
+              body: `Next pulse due ${res.next_feedback_due_date}.`,
+            });
             loadOverview();
             if (selectedFolder && selectedFolder.tester_id === feedbackModal.testerId) openFolder(selectedFolder, "progress");
           }}
@@ -193,19 +202,37 @@ export default function LeadTeamsWorkspace({
           progress={folderProgress}
           onBack={() => setSelectedFolder(null)}
           onEditBaseline={() => startOnboard(selectedFolder)}
-          onPulse={() => setFeedbackModal({ testerId: selectedFolder.tester_id, testerName: selectedFolder.name, projectId: selectedFolder.project_id })}
+          onPulse={() =>
+            setFeedbackModal({ testerId: selectedFolder.tester_id, testerName: selectedFolder.name, projectId: selectedFolder.project_id })
+          }
           onReload={() => openFolder(selectedFolder, "progress")}
         />
       ) : (
         <div className="stack-lg">
-          <PageHead tone="emerald" eyebrow="Teams · Members" title="Your crew" sub="One profile per teammate — open it for progress and trends, or ask MOiE a scoped question." actions={actions} />
+          <PageHead
+            tone="emerald"
+            eyebrow="Teams · Members"
+            title="Your crew"
+            sub="One profile per teammate — open it for progress and trends, or ask MOiE a scoped question."
+            actions={actions}
+          />
           {feedback}
           {teammates.length === 0 ? (
-            <Panel tone="emerald"><Empty icon={Users} title="No teammates yet" tone="emerald">Sync the COE Hub roster to bring your team in.</Empty></Panel>
+            <Panel tone="emerald">
+              <Empty icon={Users} title="No teammates yet" tone="emerald">
+                Sync the COE Hub roster to bring your team in.
+              </Empty>
+            </Panel>
           ) : (
             <div className="crew-grid stagger">
               {teammates.map((t) => (
-                <CrewCard key={crewKey(t)} t={t} onOnboard={() => startOnboard(t)} onOpen={() => openFolder(t, "progress")} onAsk={() => openFolder(t, "ask")} />
+                <CrewCard
+                  key={crewKey(t)}
+                  t={t}
+                  onOnboard={() => startOnboard(t)}
+                  onOpen={() => openFolder(t, "progress")}
+                  onAsk={() => openFolder(t, "ask")}
+                />
               ))}
             </div>
           )}
@@ -217,24 +244,40 @@ export default function LeadTeamsWorkspace({
     case "onboarding": {
       const pending = teammates.filter((t) => t.onboarding_status !== "active");
       const active = teammates.filter((t) => t.onboarding_status === "active");
-      body = (
-        <div className="stack-lg">
-          <PageHead tone="amber" eyebrow="Teams · Onboarding" title="Onboarding pipeline" sub="Calibrate each teammate's baseline to unlock their career agent, growth tracks and courses." actions={actions} />
-          {feedback}
-          <Panel hero tone="amber">
-            <PanelHead eyebrow="Crew readiness" title={`${banner.onboarded} / ${banner.total} onboarded`} tools={<b className="t-metric">{bannerPct}%</b>} />
-            <SegMeter value={bannerPct} segments={28} tone="amber" size="lg" label="Team onboarding progress" />
-            <div className="row-wrap">
-              <Tag tone="amber">{banner.pending} pending</Tag>
-              <Tag tone="violet">{banner.feedback_due} 15-day due</Tag>
-            </div>
-          </Panel>
-
-          <div className="grid-2">
+      // Every block is a widget the user can move, resize, float or hide (see ui/WidgetBoard).
+      const widgets = [
+        {
+          id: "readiness",
+          title: "Crew readiness",
+          tone: "amber",
+          span: 12,
+          render: () => (
+            <Panel hero tone="amber">
+              <PanelHead
+                eyebrow="Crew readiness"
+                title={`${banner.onboarded} / ${banner.total} onboarded`}
+                tools={<b className="t-metric">{bannerPct}%</b>}
+              />
+              <SegMeter value={bannerPct} segments={28} tone="amber" size="lg" label="Team onboarding progress" />
+              <div className="row-wrap">
+                <Tag tone="amber">{banner.pending} pending</Tag>
+                <Tag tone="violet">{banner.feedback_due} 15-day due</Tag>
+              </div>
+            </Panel>
+          ),
+        },
+        {
+          id: "pending",
+          title: "Awaiting baseline",
+          tone: "amber",
+          span: 6,
+          render: () => (
             <Panel tone="amber">
               <PanelHead eyebrow="Awaiting baseline" title={`${pending.length} pending`} />
               {pending.length === 0 ? (
-                <Empty icon={CheckCircle2} title="Everyone is onboarded" tone="emerald">New teammates will appear here after a roster sync.</Empty>
+                <Empty icon={CheckCircle2} title="Everyone is onboarded" tone="emerald">
+                  New teammates will appear here after a roster sync.
+                </Empty>
               ) : (
                 <ul className="roster-list">
                   {pending.map((t) => (
@@ -242,7 +285,9 @@ export default function LeadTeamsWorkspace({
                       <Avatar name={t.name} size={36} tone="amber" presence={t.presence_status} />
                       <span className="grow">
                         <b>{t.name}</b>
-                        <span className="t-small">{t.project_code} · {t.project_name}</span>
+                        <span className="t-small">
+                          {t.project_code} · {t.project_name}
+                        </span>
                       </span>
                       <button type="button" className="btn btn-primary btn-sm" onClick={() => startOnboard(t)}>
                         <UserPlus size={13} /> Onboard
@@ -252,11 +297,20 @@ export default function LeadTeamsWorkspace({
                 </ul>
               )}
             </Panel>
-
+          ),
+        },
+        {
+          id: "active",
+          title: "Active crew",
+          tone: "emerald",
+          span: 6,
+          render: () => (
             <Panel tone="emerald">
               <PanelHead eyebrow="Active crew" title={`${active.length} onboarded`} sub="15-day evaluation countdown per teammate" />
               {active.length === 0 ? (
-                <Empty icon={Users} title="No active teammates yet" tone="emerald">Onboard a teammate to start their 15-day cycle.</Empty>
+                <Empty icon={Users} title="No active teammates yet" tone="emerald">
+                  Onboard a teammate to start their 15-day cycle.
+                </Empty>
               ) : (
                 <ul className="roster-list">
                   {active.map((t) => {
@@ -267,19 +321,44 @@ export default function LeadTeamsWorkspace({
                         <Avatar name={t.name} size={36} tone={badgeTone(t.status_badge)} presence={t.presence_status} />
                         <span className="grow">
                           <b>{t.name}</b>
-                          <SegMeter value={pct} segments={15} size="sm" tone={t.feedback_due ? "violet" : "emerald"} label={`${t.name} 15-day window`} />
+                          <SegMeter
+                            value={pct}
+                            segments={15}
+                            size="sm"
+                            tone={t.feedback_due ? "violet" : "emerald"}
+                            label={`${t.name} 15-day window`}
+                          />
                           <span className="t-small">
-                            {left === null ? "No evaluation scheduled" : left < 0 ? `Overdue by ${Math.abs(left)}d` : `${left}d to pulse · ${shortDate(t.next_feedback_due_date)}`}
+                            {left === null
+                              ? "No evaluation scheduled"
+                              : left < 0
+                                ? `Overdue by ${Math.abs(left)}d`
+                                : `${left}d to pulse · ${shortDate(t.next_feedback_due_date)}`}
                           </span>
                         </span>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => openFolder(t, "progress")}>Open</button>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => openFolder(t, "progress")}>
+                          Open
+                        </button>
                       </li>
                     );
                   })}
                 </ul>
               )}
             </Panel>
-          </div>
+          ),
+        },
+      ];
+      body = (
+        <div className="stack-lg">
+          <PageHead
+            tone="amber"
+            eyebrow="Teams · Onboarding"
+            title="Onboarding pipeline"
+            sub="Calibrate each teammate's baseline to unlock their career agent, growth tracks and courses."
+            actions={actions}
+          />
+          {feedback}
+          <WidgetBoard boardId="teams.onboarding" userId={userId} widgets={widgets} />
         </div>
       );
       break;
@@ -297,56 +376,101 @@ export default function LeadTeamsWorkspace({
           baseline: t.productivity_baseline_pct,
           target: t.productivity_target_pct,
         }));
+      // Every block is a widget the user can move, resize, float or hide (see ui/WidgetBoard).
+      const widgets = [
+        {
+          id: "kpis",
+          title: "Team KPIs",
+          tone: "cyan",
+          span: 12,
+          render: () => (
+            <div className="grid-4 stagger">
+              <Metric label="Tasks done" value={kpis.tasks_done ?? 0} tone="cyan" icon={CheckCircle2} hint="across the team, this week" />
+              <Metric label="DSR compliance" value={kpis.dsr_compliance_pct ?? 0} unit="%" tone="emerald" icon={TrendingUp} />
+              <Metric label="Active blockers" value={kpis.active_blockers ?? 0} tone="amber" icon={ShieldAlert} />
+              <Metric label="Pending approvals" value={kpis.pending_approvals ?? 0} tone="violet" icon={Users} />
+            </div>
+          ),
+        },
+        {
+          id: "empty",
+          title: "Performance",
+          tone: "cyan",
+          span: 12,
+          available: rows.length === 0,
+          render: () => (
+            <Panel tone="cyan">
+              <Empty icon={Users} title="No onboarded teammates yet" tone="cyan">
+                Performance appears once teammates complete onboarding.
+              </Empty>
+            </Panel>
+          ),
+        },
+        {
+          id: "output",
+          title: "Weekly output",
+          tone: "cyan",
+          span: 6,
+          available: rows.length > 0,
+          render: () => (
+            <Panel tone="cyan">
+              <PanelHead eyebrow="Weekly output" title="Tasks submitted vs open" />
+              <div style={{ width: "100%", height: 260 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={rows} margin={{ top: 8, right: 4, left: -20, bottom: 0 }}>
+                    {ChartGradients({ idPrefix: "tp" })}
+                    <CartesianGrid stroke={GRID_STROKE} vertical={false} />
+                    <XAxis dataKey="name" tick={AXIS_TICK} axisLine={false} tickLine={false} />
+                    <YAxis allowDecimals={false} tick={AXIS_TICK} axisLine={false} tickLine={false} />
+                    <Tooltip contentStyle={TOOLTIP_STYLE} cursor={CURSOR_FILL} />
+                    <Legend iconType="circle" wrapperStyle={LEGEND_STYLE} />
+                    <Bar dataKey="done" name="Submitted" stackId="a" fill="url(#tp-emerald)" />
+                    <Bar dataKey="open" name="Open" stackId="a" fill="url(#tp-amber)" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Panel>
+          ),
+        },
+        {
+          id: "velocity",
+          title: "Velocity",
+          tone: "violet",
+          span: 6,
+          available: rows.length > 0,
+          render: () => (
+            <Panel tone="violet">
+              <PanelHead eyebrow="Velocity" title="Baseline → target productivity" />
+              <ul className="roster-list">
+                {rows.map((r) => (
+                  <li key={r.name}>
+                    <span className="grow">
+                      <span className="row-between">
+                        <b>{r.name}</b>
+                        <span className="t-small tabular">
+                          {r.baseline ?? "—"}% → {r.target ?? "—"}%
+                        </span>
+                      </span>
+                      <SegMeter value={r.baseline ?? 0} segments={24} tone="violet" size="sm" label={`${r.name} productivity baseline`} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          ),
+        },
+      ];
       body = (
         <div className="stack-lg">
-          <PageHead tone="cyan" eyebrow="Teams · Performance" title="Team performance" sub="This week's output, reporting discipline and velocity targets for onboarded teammates." actions={privacyTag} />
+          <PageHead
+            tone="cyan"
+            eyebrow="Teams · Performance"
+            title="Team performance"
+            sub="This week's output, reporting discipline and velocity targets for onboarded teammates."
+            actions={privacyTag}
+          />
           {feedback}
-          <div className="grid-4 stagger">
-            <Metric label="Tasks done" value={kpis.tasks_done ?? 0} tone="cyan" icon={CheckCircle2} hint="across the team, this week" />
-            <Metric label="DSR compliance" value={kpis.dsr_compliance_pct ?? 0} unit="%" tone="emerald" icon={TrendingUp} />
-            <Metric label="Active blockers" value={kpis.active_blockers ?? 0} tone="amber" icon={ShieldAlert} />
-            <Metric label="Pending approvals" value={kpis.pending_approvals ?? 0} tone="violet" icon={Users} />
-          </div>
-
-          {rows.length === 0 ? (
-            <Panel tone="cyan"><Empty icon={Users} title="No onboarded teammates yet" tone="cyan">Performance appears once teammates complete onboarding.</Empty></Panel>
-          ) : (
-            <div className="grid-2">
-              <Panel tone="cyan">
-                <PanelHead eyebrow="Weekly output" title="Tasks submitted vs open" />
-                <div style={{ width: "100%", height: 260 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={rows} margin={{ top: 8, right: 4, left: -20, bottom: 0 }}>
-                      {ChartGradients({ idPrefix: "tp" })}
-                      <CartesianGrid stroke={GRID_STROKE} vertical={false} />
-                      <XAxis dataKey="name" tick={AXIS_TICK} axisLine={false} tickLine={false} />
-                      <YAxis allowDecimals={false} tick={AXIS_TICK} axisLine={false} tickLine={false} />
-                      <Tooltip contentStyle={TOOLTIP_STYLE} cursor={CURSOR_FILL} />
-                      <Legend iconType="circle" wrapperStyle={LEGEND_STYLE} />
-                      <Bar dataKey="done" name="Submitted" stackId="a" fill="url(#tp-emerald)" />
-                      <Bar dataKey="open" name="Open" stackId="a" fill="url(#tp-amber)" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </Panel>
-              <Panel tone="violet">
-                <PanelHead eyebrow="Velocity" title="Baseline → target productivity" />
-                <ul className="roster-list">
-                  {rows.map((r) => (
-                    <li key={r.name}>
-                      <span className="grow">
-                        <span className="row-between">
-                          <b>{r.name}</b>
-                          <span className="t-small tabular">{r.baseline ?? "—"}% → {r.target ?? "—"}%</span>
-                        </span>
-                        <SegMeter value={r.baseline ?? 0} segments={24} tone="violet" size="sm" label={`${r.name} productivity baseline`} />
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </Panel>
-            </div>
-          )}
+          <WidgetBoard boardId="teams.performance" userId={userId} widgets={widgets} />
         </div>
       );
       break;
@@ -354,46 +478,89 @@ export default function LeadTeamsWorkspace({
 
     /* ── Overview: command readout ─────────────────────────────────── */
     case "overview":
-    default:
-      body = (
-        <div className="stack-lg">
-          <PageHead tone="emerald" eyebrow="Teams · Overview" title="Team command centre" sub="One folder per teammate — open it for progress and completion trend, or ask MOiE a scoped question." actions={actions} />
-          {feedback}
-
-          <Panel hero tone="emerald">
-            <PanelHead eyebrow="Crew onboarding" title={`Onboarded ${banner.onboarded} / ${banner.total} teammates`} tools={privacyTag} />
-            <SegMeter value={bannerPct} segments={30} tone="emerald" size="lg" label="Team onboarding progress" />
-            <div className="row-between">
-              <span className="t-small">{banner.pending} pending · {banner.feedback_due} 15-day due</span>
-              <b className="t-metric">{bannerPct}%</b>
+    default: {
+      // Every block is a widget the user can move, resize, float or hide (see ui/WidgetBoard).
+      const widgets = [
+        {
+          id: "readiness",
+          title: "Crew onboarding",
+          tone: "emerald",
+          span: 12,
+          render: () => (
+            <Panel hero tone="emerald">
+              <PanelHead eyebrow="Crew onboarding" title={`Onboarded ${banner.onboarded} / ${banner.total} teammates`} tools={privacyTag} />
+              <SegMeter value={bannerPct} segments={30} tone="emerald" size="lg" label="Team onboarding progress" />
+              <div className="row-between">
+                <span className="t-small">
+                  {banner.pending} pending · {banner.feedback_due} 15-day due
+                </span>
+                <b className="t-metric">{bannerPct}%</b>
+              </div>
+            </Panel>
+          ),
+        },
+        {
+          id: "kpis",
+          title: "Team KPIs",
+          tone: "cyan",
+          span: 12,
+          render: () => (
+            <div className="grid-4 stagger">
+              <Metric label="Tasks done" value={kpis.tasks_done ?? 0} tone="cyan" icon={CheckCircle2} hint="this week" />
+              <Metric label="DSR compliance" value={kpis.dsr_compliance_pct ?? 0} unit="%" tone="emerald" icon={TrendingUp} />
+              <Metric label="Active blockers" value={kpis.active_blockers ?? 0} tone="amber" icon={ShieldAlert} />
+              <Metric label="Pending approvals" value={kpis.pending_approvals ?? 0} tone="violet" icon={Users} />
             </div>
-          </Panel>
-
-          <div className="grid-4 stagger">
-            <Metric label="Tasks done" value={kpis.tasks_done ?? 0} tone="cyan" icon={CheckCircle2} hint="this week" />
-            <Metric label="DSR compliance" value={kpis.dsr_compliance_pct ?? 0} unit="%" tone="emerald" icon={TrendingUp} />
-            <Metric label="Active blockers" value={kpis.active_blockers ?? 0} tone="amber" icon={ShieldAlert} />
-            <Metric label="Pending approvals" value={kpis.pending_approvals ?? 0} tone="violet" icon={Users} />
-          </div>
-
-          <div className="split-2-1">
+          ),
+        },
+        {
+          id: "roster",
+          title: "Roster",
+          tone: "emerald",
+          span: 8,
+          render: () => (
             <Panel tone="emerald">
-              <PanelHead eyebrow="Crew" title="Roster" tools={<button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate("members")}>All members</button>} />
+              <PanelHead
+                eyebrow="Crew"
+                title="Roster"
+                tools={
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate("members")}>
+                    All members
+                  </button>
+                }
+              />
               {teammates.length === 0 ? (
-                <Empty icon={Users} title="No teammates yet" tone="emerald">Sync the COE Hub roster to bring your team in.</Empty>
+                <Empty icon={Users} title="No teammates yet" tone="emerald">
+                  Sync the COE Hub roster to bring your team in.
+                </Empty>
               ) : (
                 <div className="crew-grid is-compact">
                   {teammates.slice(0, 6).map((t) => (
-                    <CrewCard key={crewKey(t)} t={t} onOnboard={() => startOnboard(t)} onOpen={() => openFolder(t, "progress")} onAsk={() => openFolder(t, "ask")} />
+                    <CrewCard
+                      key={crewKey(t)}
+                      t={t}
+                      onOnboard={() => startOnboard(t)}
+                      onOpen={() => openFolder(t, "progress")}
+                      onAsk={() => openFolder(t, "ask")}
+                    />
                   ))}
                 </div>
               )}
             </Panel>
-
+          ),
+        },
+        {
+          id: "attention",
+          title: "Needs attention",
+          tone: "amber",
+          span: 4,
+          render: () => (
             <Panel tone="amber">
               <PanelHead eyebrow="Needs attention" title={`${attention.length} teammate${attention.length === 1 ? "" : "s"}`} />
               {attention.length === 0 ? (
-                <Empty icon={CheckCircle2} title="Everyone is on track" tone="emerald">Blockers, pending onboarding and due evaluations show up here.</Empty>
+                <Empty icon={CheckCircle2} title="Everyone is on track" tone="emerald">
+                  Blockers, pending onboarding and due evaluations show up here.
+                </Empty>
               ) : (
                 <ul className="roster-list">
                   {attention.map((t) => (
@@ -409,9 +576,24 @@ export default function LeadTeamsWorkspace({
                 </ul>
               )}
             </Panel>
-          </div>
+          ),
+        },
+      ];
+      body = (
+        <div className="stack-lg">
+          <PageHead
+            tone="emerald"
+            eyebrow="Teams · Overview"
+            title="Team command centre"
+            sub="One folder per teammate — open it for progress and completion trend, or ask MOiE a scoped question."
+            actions={actions}
+          />
+          {feedback}
+
+          <WidgetBoard boardId="teams.overview" userId={userId} widgets={widgets} />
         </div>
       );
+    }
   }
 
   return (

@@ -9,6 +9,7 @@ import { Metric, PageHead, Panel, PanelHead, Tag } from "../../ui/Panel";
 import { DerivedNote, RankEmblem } from "../../ui/Rank";
 import { AXIS_TICK, ChartGradients, CURSOR_FILL, GRID_STROKE, TOOLTIP_STYLE } from "../../ui/chartTheme";
 import { daysUntil, greeting, masteryTier, missionStatus, PERSONAL_XP_RULES } from "../../lib/gamification";
+import WidgetBoard from "../../ui/WidgetBoard";
 import { QUICK_STARTER_GOALS } from "./constants";
 
 /** Context-aware suggestions. Every rule reads real data; nothing is invented. */
@@ -105,7 +106,7 @@ export default function CommandCentre(ctx) {
   const suggestions = useMemo(
     () => buildSuggestions({ goals, tasks, stats, askMentor, onNavigate, generateGoalTasks }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [goals, tasks, stats]
+    [goals, tasks, stats],
   );
   const topSkills = [...skills].sort((a, b) => b.progress_pct - a.progress_pct).slice(0, 4);
   const unlocked = achievements.filter((a) => a.unlocked);
@@ -115,27 +116,14 @@ export default function CommandCentre(ctx) {
     .slice(0, 3);
   const weekDone = chart.reduce((n, d) => n + (d.completed || 0), 0);
 
-  return (
-    <div className="stack-lg">
-      <PageHead
-        tone="violet"
-        eyebrow="Personal · Command centre"
-        title={`${greeting()}, ${firstName}.`}
-        sub="Your private development hub — missions, skills and your AI mentor in one place."
-        actions={
-          <>
-            <button type="button" className="btn btn-secondary" onClick={() => onNavigate("missions")}>
-              <Plus size={15} /> Deploy mission
-            </button>
-            <button type="button" className="btn btn-primary" onClick={() => onNavigate("mentor")}>
-              <Sparkles size={15} /> Open AI Mentor
-            </button>
-          </>
-        }
-      />
-
-      {/* ── Row A: operator profile + AI companion ───────────────────── */}
-      <div className="split-2-1 stagger">
+  /* Each block of the page is a widget the user can move, resize, float or hide (see ui/WidgetBoard). */
+  const widgets = [
+    {
+      id: "profile",
+      title: "Operator profile",
+      tone: "violet",
+      span: 8,
+      render: () => (
         <Panel hero tone="violet" aria-label="Operator profile">
           <div className="operator">
             <RankEmblem level={profile.level} pct={profile.pct} size={132} tone="violet" />
@@ -144,14 +132,18 @@ export default function CommandCentre(ctx) {
                 <span className="eyebrow">Operator profile</span>
                 <div className="rank-title">{profile.rank}</div>
                 <div className="t-small">
-                  <b className="tabular" style={{ color: "var(--ink-1)" }}>{profile.xp.toLocaleString()} XP</b> · {profile.toNext} to{" "}
-                  <b style={{ color: "var(--violet-300)" }}>{profile.nextRank}</b>
+                  <b className="tabular" style={{ color: "var(--ink-1)" }}>
+                    {profile.xp.toLocaleString()} XP
+                  </b>{" "}
+                  · {profile.toNext} to <b style={{ color: "var(--violet-300)" }}>{profile.nextRank}</b>
                 </div>
               </div>
               <div className="stack-sm" style={{ gap: 7 }}>
                 <div className="row-between">
                   <span className="t-label">Level progress</span>
-                  <span className="t-metric" style={{ fontSize: 15 }}>{profile.pct}%</span>
+                  <span className="t-metric" style={{ fontSize: 15 }}>
+                    {profile.pct}%
+                  </span>
                 </div>
                 <SegMeter value={profile.pct} segments={24} tone="violet" size="lg" label="Level progress" />
               </div>
@@ -180,7 +172,14 @@ export default function CommandCentre(ctx) {
             </div>
           </div>
         </Panel>
-
+      ),
+    },
+    {
+      id: "companion",
+      title: "MOiE companion",
+      tone: "cyan",
+      span: 4,
+      render: () => (
         <Panel hero tone="cyan" className="companion" aria-label="MOiE companion">
           <div className="row" style={{ alignItems: "center", gap: 16 }}>
             <AICore size={92} state="idle" />
@@ -212,33 +211,67 @@ export default function CommandCentre(ctx) {
             })}
           </ul>
         </Panel>
-      </div>
-
-      {/* ── Row B: metrics ───────────────────────────────────────────── */}
-      <div className="grid-4 stagger">
-        <Metric label="Active missions" value={active.length} tone="violet" icon={Crosshair} hint={`${completed} completed`} />
-        <Metric label="Objectives" value={`${stats.completed_tasks}/${stats.total_tasks}`} tone="cyan" icon={Target} hint="cleared / assigned" />
-        <Metric label="Habit streak" value={stats.habit_streak_days || 0} unit="d" tone="amber" icon={Flame} hint="consecutive days with a clear" />
-        <Metric label="Completion rate" value={stats.completion_pct} unit="%" tone="emerald" icon={TrendingUp} hint="across all objectives" />
-      </div>
-
-      {/* ── Row C: missions + weekly activity ────────────────────────── */}
-      {goals.length === 0 ? (
-        <Panel tone="violet" hero>
-          <PanelHead eyebrow="Initialise" title="Deploy your first mission" sub="Pick a starter — MOiE instantly breaks it into 3–4 concrete objectives. Or write your own in Missions." />
-          <div className="row-wrap" style={{ gap: 10 }}>
-            {QUICK_STARTER_GOALS.map((p) => (
-              <button key={p.title} type="button" className="pill" disabled={creatingGoal} onClick={() => quickStarter(p)}>
-                <Sparkles size={12} /> {p.title}
+      ),
+    },
+    {
+      id: "vitals",
+      title: "Vital stats",
+      tone: "amber",
+      span: 12,
+      render: () => (
+        <div className="grid-4 stagger">
+          <Metric label="Active missions" value={active.length} tone="violet" icon={Crosshair} hint={`${completed} completed`} />
+          <Metric
+            label="Objectives"
+            value={`${stats.completed_tasks}/${stats.total_tasks}`}
+            tone="cyan"
+            icon={Target}
+            hint="cleared / assigned"
+          />
+          <Metric
+            label="Habit streak"
+            value={stats.habit_streak_days || 0}
+            unit="d"
+            tone="amber"
+            icon={Flame}
+            hint="consecutive days with a clear"
+          />
+          <Metric
+            label="Completion rate"
+            value={stats.completion_pct}
+            unit="%"
+            tone="emerald"
+            icon={TrendingUp}
+            hint="across all objectives"
+          />
+        </div>
+      ),
+    },
+    {
+      id: "missions",
+      title: "Active missions",
+      tone: "violet",
+      span: goals.length === 0 ? 12 : 8,
+      render: () =>
+        goals.length === 0 ? (
+          <Panel tone="violet" hero>
+            <PanelHead
+              eyebrow="Initialise"
+              title="Deploy your first mission"
+              sub="Pick a starter — MOiE instantly breaks it into 3–4 concrete objectives. Or write your own in Missions."
+            />
+            <div className="row-wrap" style={{ gap: 10 }}>
+              {QUICK_STARTER_GOALS.map((p) => (
+                <button key={p.title} type="button" className="pill" disabled={creatingGoal} onClick={() => quickStarter(p)}>
+                  <Sparkles size={12} /> {p.title}
+                </button>
+              ))}
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate("missions")}>
+                <Plus size={13} /> Write my own
               </button>
-            ))}
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate("missions")}>
-              <Plus size={13} /> Write my own
-            </button>
-          </div>
-        </Panel>
-      ) : (
-        <div className="split-2-1">
+            </div>
+          </Panel>
+        ) : (
           <Panel tone="violet">
             <PanelHead
               eyebrow="Active missions"
@@ -260,36 +293,54 @@ export default function CommandCentre(ctx) {
               </div>
             )}
           </Panel>
-
-          <Panel tone="cyan">
-            <PanelHead
-              eyebrow="Weekly activity"
-              title="Objectives cleared"
-              sub="Last 7 days"
-              tools={<Tag tone="cyan">{weekDone} this week</Tag>}
+        ),
+    },
+    {
+      id: "activity",
+      title: "Weekly activity",
+      tone: "cyan",
+      span: 4,
+      available: goals.length > 0,
+      render: () => (
+        <Panel tone="cyan">
+          <PanelHead
+            eyebrow="Weekly activity"
+            title="Objectives cleared"
+            sub="Last 7 days"
+            tools={<Tag tone="cyan">{weekDone} this week</Tag>}
+          />
+          <div style={{ width: "100%", height: 210 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chart} margin={{ top: 8, right: 4, left: -22, bottom: 0 }}>
+                {ChartGradients({ idPrefix: "pc" })}
+                <CartesianGrid stroke={GRID_STROKE} vertical={false} />
+                <XAxis dataKey="label" tick={AXIS_TICK} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tick={AXIS_TICK} axisLine={false} tickLine={false} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} cursor={CURSOR_FILL} />
+                <Bar dataKey="completed" name="Cleared" fill="url(#pc-cyan)" radius={[4, 4, 0, 0]} animationDuration={700} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="row-between" style={{ marginTop: 6 }}>
+            <span className="t-label">Streak</span>
+            <SegMeter
+              value={Math.min(stats.habit_streak_days || 0, 7)}
+              max={7}
+              segments={7}
+              tone="amber"
+              size="sm"
+              label="Streak this week"
             />
-            <div style={{ width: "100%", height: 210 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chart} margin={{ top: 8, right: 4, left: -22, bottom: 0 }}>
-                  {ChartGradients({ idPrefix: "pc" })}
-                  <CartesianGrid stroke={GRID_STROKE} vertical={false} />
-                  <XAxis dataKey="label" tick={AXIS_TICK} axisLine={false} tickLine={false} />
-                  <YAxis allowDecimals={false} tick={AXIS_TICK} axisLine={false} tickLine={false} />
-                  <Tooltip contentStyle={TOOLTIP_STYLE} cursor={CURSOR_FILL} />
-                  <Bar dataKey="completed" name="Cleared" fill="url(#pc-cyan)" radius={[4, 4, 0, 0]} animationDuration={700} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="row-between" style={{ marginTop: 6 }}>
-              <span className="t-label">Streak</span>
-              <SegMeter value={Math.min(stats.habit_streak_days || 0, 7)} max={7} segments={7} tone="amber" size="sm" label="Streak this week" />
-            </div>
-          </Panel>
-        </div>
-      )}
-
-      {/* ── Row D: skills + achievements ─────────────────────────────── */}
-      <div className="grid-2">
+          </div>
+        </Panel>
+      ),
+    },
+    {
+      id: "skills",
+      title: "Top skills",
+      tone: "emerald",
+      span: 6,
+      render: () => (
         <Panel tone="emerald">
           <PanelHead
             eyebrow="Skill matrix"
@@ -302,7 +353,11 @@ export default function CommandCentre(ctx) {
           />
           {topSkills.length === 0 ? (
             <div className="t-body">
-              No skills tracked yet. Add one in <button type="button" className="link-btn" onClick={() => onNavigate("skills")}>Skills</button> and rate yourself honestly.
+              No skills tracked yet. Add one in{" "}
+              <button type="button" className="link-btn" onClick={() => onNavigate("skills")}>
+                Skills
+              </button>{" "}
+              and rate yourself honestly.
             </div>
           ) : (
             <div className="stack" style={{ gap: 14 }}>
@@ -314,7 +369,9 @@ export default function CommandCentre(ctx) {
                       <span style={{ fontWeight: 600, fontSize: 13.5 }}>{s.track_name}</span>
                       <span className="row" style={{ gap: 8 }}>
                         <Tag tone={tier.tone}>{tier.label}</Tag>
-                        <b className="t-metric" style={{ fontSize: 15 }}>{s.progress_pct}%</b>
+                        <b className="t-metric" style={{ fontSize: 15 }}>
+                          {s.progress_pct}%
+                        </b>
                       </span>
                     </div>
                     <SegMeter value={s.progress_pct} segments={24} tone="emerald" label={`${s.track_name} mastery`} />
@@ -324,7 +381,14 @@ export default function CommandCentre(ctx) {
             </div>
           )}
         </Panel>
-
+      ),
+    },
+    {
+      id: "achievements",
+      title: "Achievement centre",
+      tone: "amber",
+      span: 6,
+      render: () => (
         <Panel tone="amber">
           <PanelHead
             eyebrow="Achievement centre"
@@ -350,14 +414,39 @@ export default function CommandCentre(ctx) {
                     <div className="grow">
                       <SegMeter value={a.progress} max={a.target} segments={12} tone="amber" size="sm" label={a.name} />
                     </div>
-                    <span className="t-metric" style={{ fontSize: 13 }}>{a.progress}/{a.target}</span>
+                    <span className="t-metric" style={{ fontSize: 13 }}>
+                      {a.progress}/{a.target}
+                    </span>
                   </span>
                 </div>
               ))}
             </div>
           )}
         </Panel>
-      </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="stack-lg">
+      <PageHead
+        tone="violet"
+        eyebrow="Personal · Command centre"
+        title={`${greeting()}, ${firstName}.`}
+        sub="Your private development hub — missions, skills and your AI mentor in one place."
+        actions={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => onNavigate("missions")}>
+              <Plus size={15} /> Deploy mission
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => onNavigate("mentor")}>
+              <Sparkles size={15} /> Open AI Mentor
+            </button>
+          </>
+        }
+      />
+
+      <WidgetBoard boardId="personal.command" userId={user?.id} widgets={widgets} />
 
       <div className="row t-small" style={{ gap: 8, justifyContent: "center" }}>
         <Lock size={12} /> Personal space — only you can see this. Leads and admins are blocked at the database and API layer.
