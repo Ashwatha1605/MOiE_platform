@@ -1,0 +1,310 @@
+/* ==========================================================================
+   WIDGET BOARD — customisable, repositionable, floating widgets (ui/WidgetBoard.jsx)
+   Reads --tone / --tone-rgb from data-tone, so it loads after ui.css.
+   ========================================================================== */
+
+@keyframes wb-pop {
+  from { opacity: 0; scale: 0.96; }
+  to { opacity: 1; scale: 1; }
+}
+
+.wb {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+
+/* ── Toolbar ────────────────────────────────────────────────────────────── */
+.wb-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  min-height: 32px;
+  margin-bottom: calc(var(--s-2) * -1);
+}
+.wb-hint {
+  margin-right: auto;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+.wb-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wb.is-editing .wb-toolbar {
+  padding: 8px 10px;
+  margin-bottom: 0;
+  border-radius: var(--r-md);
+  border: 1px solid rgba(var(--violet-rgb), 0.35);
+  background: linear-gradient(90deg, rgba(var(--violet-rgb), 0.14), rgba(var(--violet-rgb), 0.04));
+}
+
+/* ── Library strip (hidden / floating widgets) ──────────────────────────── */
+.wb-library {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px dashed var(--line-3);
+  background: rgba(140, 160, 255, 0.04);
+}
+.wb-lib-label {
+  font-family: var(--font-hud);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.wb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgba(var(--tone-rgb), 0.42);
+  background: rgba(var(--tone-rgb), 0.1);
+  color: var(--ink-1);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--t-fast) ease, transform var(--t-press) ease-out, box-shadow var(--t-base) ease;
+}
+.wb-chip svg { color: var(--tone); }
+.wb-chip:hover { background: rgba(var(--tone-rgb), 0.2); box-shadow: 0 0 18px -6px rgba(var(--tone-rgb), 0.7); }
+.wb-chip:active { transform: scale(0.96); }
+.wb-chip.is-float { border-style: dashed; }
+
+/* ── Grid ───────────────────────────────────────────────────────────────── */
+.wb-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--s-5);
+  align-items: stretch;
+}
+.wb-item {
+  position: relative;
+  grid-column: span var(--span, 6);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.wb-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.wb-content > * { flex: 1 1 auto; min-width: 0; }
+
+@media (max-width: 1100px) {
+  .wb-item { grid-column: span var(--span-md, 6); }
+}
+@media (max-width: 760px) {
+  .wb-item { grid-column: 1 / -1; }
+  .wb-grid { gap: var(--s-4); }
+}
+
+.wb-empty {
+  padding: 32px 20px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--ink-3);
+  border-radius: var(--r-md);
+  border: 1px dashed var(--line-2);
+}
+
+/* ── Edit mode ──────────────────────────────────────────────────────────── */
+.wb.is-editing .wb-item {
+  outline: 1.5px dashed rgba(var(--tone-rgb), 0.5);
+  outline-offset: 5px;
+  border-radius: var(--r-md);
+}
+.wb.is-editing .wb-content {
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.9;
+}
+.wb-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 4px 6px 4px 4px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgba(var(--tone-rgb), 0.4);
+  background: linear-gradient(90deg, rgba(var(--tone-rgb), 0.2), rgba(var(--tone-rgb), 0.06));
+}
+.wb-grip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: rgba(var(--tone-rgb), 0.22);
+  color: var(--tone);
+  cursor: grab;
+  touch-action: none;
+  transition: background var(--t-fast) ease, transform var(--t-press) ease-out;
+}
+.wb-grip:hover { background: rgba(var(--tone-rgb), 0.36); }
+.wb-grip:active { cursor: grabbing; transform: scale(0.94); }
+.wb-title,
+.wb-float-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-hud);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-1);
+}
+.wb-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  padding: 2px;
+  border-radius: var(--r-xs);
+  background: rgba(2, 4, 12, 0.5);
+}
+.wb-span {
+  min-width: 34px;
+  text-align: center;
+  font-family: var(--font-hud);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ink-1);
+}
+.wb-ico-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background var(--t-fast) ease, color var(--t-fast) ease, transform var(--t-press) ease-out;
+}
+.wb-ico-btn:hover:not(:disabled) { background: rgba(140, 160, 255, 0.16); color: var(--ink-1); }
+.wb-ico-btn:active:not(:disabled) { transform: scale(0.9); }
+.wb-ico-btn:disabled { opacity: 0.32; cursor: default; }
+
+.wb button:focus-visible,
+.wb-float button:focus-visible,
+.wb-float-bar:focus-visible {
+  outline: 2px solid var(--cyan-300);
+  outline-offset: 2px;
+}
+
+/* A widget being dragged lifts off the board */
+.wb-item.is-dragging {
+  z-index: 25;
+  cursor: grabbing;
+  will-change: transform;
+  filter: drop-shadow(0 26px 36px rgba(0, 0, 0, 0.62));
+  outline-style: solid;
+  animation: none;
+}
+.wb-item.is-dragging .wb-content { opacity: 1; }
+
+/* Resize corner */
+.wb-resize {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  z-index: 6;
+  width: 24px;
+  height: 24px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.wb-resize::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 12px;
+  height: 12px;
+  border-right: 3px solid var(--tone, var(--violet-400));
+  border-bottom: 3px solid var(--tone, var(--violet-400));
+  border-bottom-right-radius: 6px;
+  opacity: 0.8;
+  transition: opacity var(--t-fast) ease, filter var(--t-fast) ease;
+}
+.wb-resize:hover::after { opacity: 1; filter: drop-shadow(0 0 5px rgba(var(--tone-rgb, var(--violet-rgb)), 0.9)); }
+
+/* ── Floating window ────────────────────────────────────────────────────── */
+.wb-float {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  border-radius: var(--r-md);
+  border: 1px solid rgba(var(--tone-rgb), 0.5);
+  background: rgba(8, 13, 28, 0.9);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: var(--elev-3), 0 0 44px -14px rgba(var(--tone-rgb), 0.55);
+  overflow: hidden;
+  animation: wb-pop var(--t-slow) var(--spring-bounce) both;
+  transition: box-shadow var(--t-base) ease;
+}
+.wb-float.is-moving {
+  user-select: none;
+  box-shadow: var(--elev-3), 0 0 70px -10px rgba(var(--tone-rgb), 0.7);
+}
+.wb-float-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 38px;
+  padding: 0 6px 0 8px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  border-bottom: 1px solid rgba(var(--tone-rgb), 0.3);
+  background: linear-gradient(90deg, rgba(var(--tone-rgb), 0.24), rgba(var(--tone-rgb), 0.06));
+}
+.wb-float.is-moving .wb-float-bar { cursor: grabbing; }
+.wb-grip-ico { flex: none; color: var(--tone); }
+.wb-float.is-min .wb-float-bar { border-bottom: 0; }
+.wb-float-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px;
+}
+.wb-float-body > .panel {
+  min-height: 100%;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-float { animation: none; }
+  .wb-item.is-dragging { filter: none; box-shadow: var(--elev-3); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .wb-float {
+    background: var(--space-2);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

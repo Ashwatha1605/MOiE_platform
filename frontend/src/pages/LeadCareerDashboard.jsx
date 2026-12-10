@@ -6,6 +6,7 @@ import MentoringChat from "./MentoringChat";
 import { Empty, Loading, Metric, Notice, PageHead, Panel, PanelHead, SkeletonPage, Tag } from "../ui/Panel";
 import { Ring, SegMeter } from "../ui/Meters";
 import Medal from "../ui/Medal";
+import WidgetBoard from "../ui/WidgetBoard";
 import { deriveLeadershipMilestones } from "../lib/gamification";
 import { AXIS_TICK, ChartGradients, CURSOR_FILL, GRID_STROKE, LEGEND_STYLE, TOOLTIP_STYLE } from "../ui/chartTheme";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -36,7 +37,9 @@ function ActionsTable({ actions, onJumpToTeams }) {
           {actions.map((a) => (
             <tr key={a.id}>
               <td style={{ fontWeight: 600 }}>{a.title}</td>
-              <td><Tag tone="slate">{typeLabel(a.type)}</Tag></td>
+              <td>
+                <Tag tone="slate">{typeLabel(a.type)}</Tag>
+              </td>
               <td>
                 {a.tester_id && onJumpToTeams ? (
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => onJumpToTeams(a.tester_id, a.type)}>
@@ -102,7 +105,11 @@ export default function LeadCareerDashboard({ user, section = "overview", onNavi
     return (
       <div className="stack">
         <Notice kind="error">{error}</Notice>
-        <div><button type="button" className="btn btn-secondary" onClick={load}><RefreshCw size={14} /> Retry</button></div>
+        <div>
+          <button type="button" className="btn btn-secondary" onClick={load}>
+            <RefreshCw size={14} /> Retry
+          </button>
+        </div>
       </div>
     );
   }
@@ -128,7 +135,12 @@ export default function LeadCareerDashboard({ user, section = "overview", onNavi
 
   const pendingPanel = (
     <Panel tone="amber">
-      <PanelHead eyebrow="Pending lead actions" title="Needs your attention" sub="Auto-ticks approvals, pending onboarding & overdue 15-day evaluations" tools={<Tag tone="amber">{actions.length} open</Tag>} />
+      <PanelHead
+        eyebrow="Pending lead actions"
+        title="Needs your attention"
+        sub="Auto-ticks approvals, pending onboarding & overdue 15-day evaluations"
+        tools={<Tag tone="amber">{actions.length} open</Tag>}
+      />
       <ActionsTable actions={actions} onJumpToTeams={onJumpToTeams} />
     </Panel>
   );
@@ -151,9 +163,18 @@ export default function LeadCareerDashboard({ user, section = "overview", onNavi
     case "tracks":
       return (
         <div className="stack-lg">
-          <PageHead tone="emerald" eyebrow="Career · Growth tracks" title="Leadership growth" sub="Your three leadership focus tracks and the milestones they unlock." />
+          <PageHead
+            tone="emerald"
+            eyebrow="Career · Growth tracks"
+            title="Leadership growth"
+            sub="Your three leadership focus tracks and the milestones they unlock."
+          />
           {tracks.length === 0 ? (
-            <Panel tone="emerald"><Empty icon={Users} title="No focus tracks yet" tone="emerald">Tracks appear once your team telemetry is available.</Empty></Panel>
+            <Panel tone="emerald">
+              <Empty icon={Users} title="No focus tracks yet" tone="emerald">
+                Tracks appear once your team telemetry is available.
+              </Empty>
+            </Panel>
           ) : (
             <div className="grid-3 stagger">
               {tracks.map((t, i) => (
@@ -168,44 +189,111 @@ export default function LeadCareerDashboard({ user, section = "overview", onNavi
                   <span className="t-small">{t.subtitle}</span>
                   <div className="row-between">
                     <span className="t-label">Progress</span>
-                    <b className="t-metric" style={{ fontSize: 18 }}>{t.progress_pct}%</b>
+                    <b className="t-metric" style={{ fontSize: 18 }}>
+                      {t.progress_pct}%
+                    </b>
                   </div>
-                  <SegMeter value={t.progress_pct} segments={20} tone={["cyan", "violet", "emerald"][i % 3]} label={`${t.title} progress`} />
+                  <SegMeter
+                    value={t.progress_pct}
+                    segments={20}
+                    tone={["cyan", "violet", "emerald"][i % 3]}
+                    label={`${t.title} progress`}
+                  />
                 </div>
               ))}
             </div>
           )}
           <Panel tone="amber">
-            <PanelHead eyebrow="Leadership milestones" title={`${unlocked.length} / ${milestones.length} unlocked`} sub="Computed live from your operational metrics — nothing is stored or awarded manually." />
+            <PanelHead
+              eyebrow="Leadership milestones"
+              title={`${unlocked.length} / ${milestones.length} unlocked`}
+              sub="Computed live from your operational metrics — nothing is stored or awarded manually."
+            />
             <div className="medal-grid stagger">
-              {milestones.map((m) => <Medal key={m.id} item={m} />)}
+              {milestones.map((m) => (
+                <Medal key={m.id} item={m} />
+              ))}
             </div>
           </Panel>
         </div>
       );
 
-    case "operations":
+    case "operations": {
+      // Every block is a widget the user can move, resize, float or hide (see ui/WidgetBoard).
+      const widgets = [
+        {
+          id: "health",
+          title: "Health score",
+          tone: "emerald",
+          span: 12,
+          render: () => (
+            <Panel hero tone="emerald">
+              <PanelHead
+                eyebrow="Health score"
+                title="Operational health"
+                tools={
+                  <Tag tone="emerald" icon={Activity}>
+                    Live SLA
+                  </Tag>
+                }
+              />
+              <HealthGauge health={health} score={score} />
+            </Panel>
+          ),
+        },
+        {
+          id: "throughput",
+          title: "Lead activity",
+          tone: "cyan",
+          span: 8,
+          render: () => leadChart,
+        },
+        {
+          id: "calendar",
+          title: "Lead calendar",
+          tone: "violet",
+          span: 4,
+          render: () => calendarPanel,
+        },
+      ];
       return (
         <div className="stack-lg">
-          <PageHead tone="cyan" eyebrow="Career · Operations" title="Operational health" sub="Approval turnaround, standup cadence and DSR compliance — the instruments that show how your team is running." />
-          <Panel hero tone="emerald">
-            <PanelHead eyebrow="Health score" title="Operational health" tools={<Tag tone="emerald" icon={Activity}>Live SLA</Tag>} />
-            <HealthGauge health={health} score={score} />
-          </Panel>
-          <div className="split-2-1">
-            {leadChart}
-            {calendarPanel}
-          </div>
+          <PageHead
+            tone="cyan"
+            eyebrow="Career · Operations"
+            title="Operational health"
+            sub="Approval turnaround, standup cadence and DSR compliance — the instruments that show how your team is running."
+          />
+          <WidgetBoard boardId="lead.operations" userId={user?.id} widgets={widgets} />
         </div>
       );
+    }
 
     case "approvals":
       return (
         <div className="stack-lg">
-          <PageHead tone="amber" eyebrow="Career · Approvals" title="Pending lead actions" sub="Approvals, onboarding and 15-day evaluations waiting on you. Open one to jump straight to the teammate." />
+          <PageHead
+            tone="amber"
+            eyebrow="Career · Approvals"
+            title="Pending lead actions"
+            sub="Approvals, onboarding and 15-day evaluations waiting on you. Open one to jump straight to the teammate."
+          />
           <div className="grid-3 stagger">
-            <Metric label="Pending approvals" value={fmt(health.pending_approvals_count)} tone="amber" icon={ShieldCheck} hint="awaiting your review" />
-            <Metric label="Approval turnaround" value={fmt(health.avg_approval_turnaround_hours)} unit={health.avg_approval_turnaround_hours !== undefined ? "h" : undefined} tone="cyan" icon={Clock} hint="average" />
+            <Metric
+              label="Pending approvals"
+              value={fmt(health.pending_approvals_count)}
+              tone="amber"
+              icon={ShieldCheck}
+              hint="awaiting your review"
+            />
+            <Metric
+              label="Approval turnaround"
+              value={fmt(health.avg_approval_turnaround_hours)}
+              unit={health.avg_approval_turnaround_hours !== undefined ? "h" : undefined}
+              tone="cyan"
+              icon={Clock}
+              hint="average"
+            />
             <Metric label="Open actions" value={actions.length} tone="rose" icon={Activity} hint="onboarding · 15-day · approvals" />
           </div>
           {pendingPanel}
@@ -213,7 +301,110 @@ export default function LeadCareerDashboard({ user, section = "overview", onNavi
       );
 
     case "overview":
-    default:
+    default: {
+      // Every block is a widget the user can move, resize, float or hide (see ui/WidgetBoard).
+      const widgets = [
+        {
+          id: "health",
+          title: "Operational health",
+          tone: "emerald",
+          span: 8,
+          render: () => (
+            <Panel hero tone="emerald">
+              <PanelHead
+                eyebrow="Operational health"
+                title="Command readout"
+                tools={
+                  <Tag tone="emerald" icon={Activity}>
+                    Live SLA
+                  </Tag>
+                }
+              />
+              <HealthGauge health={health} score={score} />
+            </Panel>
+          ),
+        },
+        {
+          id: "milestones",
+          title: "Leadership milestones",
+          tone: "amber",
+          span: 4,
+          render: () => (
+            <Panel tone="amber">
+              <PanelHead
+                eyebrow="Leadership milestones"
+                title={`${unlocked.length} / ${milestones.length} unlocked`}
+                tools={
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate("tracks")}>
+                    View all
+                  </button>
+                }
+              />
+              <div className="medal-row" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))" }}>
+                {milestones.slice(0, 3).map((m) => (
+                  <Medal key={m.id} item={m} />
+                ))}
+              </div>
+            </Panel>
+          ),
+        },
+        {
+          id: "tracks",
+          title: "Leadership tracks",
+          tone: "cyan",
+          span: 12,
+          render: () => (
+            <Panel tone="cyan">
+              <PanelHead
+                eyebrow="Leadership tracks"
+                title="Focus areas"
+                tools={
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate("tracks")}>
+                    Open tracks
+                  </button>
+                }
+              />
+              {tracks.length === 0 ? (
+                <Empty icon={Users} title="No focus tracks yet" tone="cyan">
+                  Tracks appear once team telemetry is available.
+                </Empty>
+              ) : (
+                <div className="grid-3">
+                  {tracks.map((t, i) => (
+                    <div key={t.title} className="track-card" data-tone={["cyan", "violet", "emerald"][i % 3]}>
+                      <div className="row-between">
+                        <b className="track-name">{t.title}</b>
+                        <Tag tone="emerald">{t.metric}</Tag>
+                      </div>
+                      <span className="t-small">{t.subtitle}</span>
+                      <SegMeter
+                        value={t.progress_pct}
+                        segments={20}
+                        tone={["cyan", "violet", "emerald"][i % 3]}
+                        label={`${t.title} progress`}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
+          ),
+        },
+        {
+          id: "pending",
+          title: "Pending lead actions",
+          tone: "amber",
+          span: 8,
+          render: () => pendingPanel,
+        },
+        {
+          id: "calendar",
+          title: "Lead calendar",
+          tone: "violet",
+          span: 4,
+          render: () => calendarPanel,
+        },
+      ];
       return (
         <div className="stack-lg">
           <PageHead
@@ -228,50 +419,20 @@ export default function LeadCareerDashboard({ user, section = "overview", onNavi
             }
           />
 
-          <div className="split-2-1 stagger">
-            <Panel hero tone="emerald">
-              <PanelHead eyebrow="Operational health" title="Command readout" tools={<Tag tone="emerald" icon={Activity}>Live SLA</Tag>} />
-              <HealthGauge health={health} score={score} />
-            </Panel>
-            <Panel tone="amber">
-              <PanelHead eyebrow="Leadership milestones" title={`${unlocked.length} / ${milestones.length} unlocked`} tools={<button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate("tracks")}>View all</button>} />
-              <div className="medal-row" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))" }}>
-                {milestones.slice(0, 3).map((m) => <Medal key={m.id} item={m} />)}
-              </div>
-            </Panel>
-          </div>
-
-          <Panel tone="cyan">
-            <PanelHead eyebrow="Leadership tracks" title="Focus areas" tools={<button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate("tracks")}>Open tracks</button>} />
-            {tracks.length === 0 ? (
-              <Empty icon={Users} title="No focus tracks yet" tone="cyan">Tracks appear once team telemetry is available.</Empty>
-            ) : (
-              <div className="grid-3">
-                {tracks.map((t, i) => (
-                  <div key={t.title} className="track-card" data-tone={["cyan", "violet", "emerald"][i % 3]}>
-                    <div className="row-between">
-                      <b className="track-name">{t.title}</b>
-                      <Tag tone="emerald">{t.metric}</Tag>
-                    </div>
-                    <span className="t-small">{t.subtitle}</span>
-                    <SegMeter value={t.progress_pct} segments={20} tone={["cyan", "violet", "emerald"][i % 3]} label={`${t.title} progress`} />
-                  </div>
-                ))}
-              </div>
-            )}
-          </Panel>
-
-          <div className="split-2-1">
-            {pendingPanel}
-            {calendarPanel}
-          </div>
+          <WidgetBoard boardId="lead.overview" userId={user?.id} widgets={widgets} />
         </div>
       );
+    }
   }
 }
 
 function LeadChartBody({ series, bars }) {
-  if (series.length === 0) return <Empty title="No activity yet" tone="cyan">Lead activity appears here as allocations, approvals and standups happen.</Empty>;
+  if (series.length === 0)
+    return (
+      <Empty title="No activity yet" tone="cyan">
+        Lead activity appears here as allocations, approvals and standups happen.
+      </Empty>
+    );
   return (
     <div style={{ width: "100%", height: 250 }}>
       <ResponsiveContainer width="100%" height="100%">
