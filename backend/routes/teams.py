@@ -64,7 +64,10 @@ def get_teams_overview(
     for prof in profiles:
         proj = project_map.get(prof.coe_project_id)
         coe_ctx = coe_hub_client.get_user_context(
-            prof.tester_id, days=7, project_id=prof.coe_project_id
+            prof.tester_id,
+            days=7,
+            project_id=prof.coe_project_id,
+            bearer_token=current_user.raw_token,
         )
         user_info = coe_ctx.get("user", {})
         tasks_summary = coe_ctx.get("tasks", {}).get("summary", {})
@@ -137,7 +140,9 @@ def get_teams_overview(
             }
         )
 
-    lead_ctx = coe_hub_client.get_lead_team_context(current_user.id, days=7)
+    lead_ctx = coe_hub_client.get_lead_team_context(
+        current_user.id, days=7, bearer_token=current_user.raw_token
+    )
     return {
         "scope": "career",
         "privacy_notice": "Teams view shows career telemetry, onboarding progress, and structured career digests only. Personal spaces are strictly isolated.",
@@ -149,7 +154,7 @@ def get_teams_overview(
         },
         "team_kpis": {
             "tasks_done": tasks_done_total,
-            "dsr_compliance_pct": lead_ctx.get("operational_metrics", {}).get("dsr_compliance_pct", 94),
+            "dsr_compliance_pct": lead_ctx.get("operational_metrics", {}).get("dsr_compliance_pct"),
             "active_blockers": blockers_total,
             "pending_approvals": lead_ctx.get("operational_metrics", {}).get("pending_approvals_count", 0),
         },
@@ -181,7 +186,10 @@ def get_teammate_career_progress(
     )
 
     coe_ctx = coe_hub_client.get_user_context(
-        teammate_id, days=14, project_id=profile.coe_project_id
+        teammate_id,
+        days=14,
+        project_id=profile.coe_project_id,
+        bearer_token=current_user.raw_token,
     )
 
     # Hard-coded `scope == 'career'` on every ORM query — NEVER touches `personal`

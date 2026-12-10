@@ -31,7 +31,7 @@ def trigger_roster_sync(
     db: Session = Depends(get_db),
 ):
     """Sync active projects & teammates from COE Hub into MOiE."""
-    return sync_roster_from_coe_hub(db)
+    return sync_roster_from_coe_hub(db, bearer_token=current_user.raw_token)
 
 
 @router.post("/onboarding/run-15day-check")
@@ -96,7 +96,10 @@ def get_teammate_onboarding_profile(
         .first()
     )
     coe_context = coe_hub_client.get_user_context(
-        tester_id, days=14, project_id=profile.coe_project_id
+        tester_id,
+        days=14,
+        project_id=profile.coe_project_id,
+        bearer_token=current_user.raw_token,
     )
     user_meta = coe_context.get("user", {})
 

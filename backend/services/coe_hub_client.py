@@ -2,9 +2,10 @@
 
 In `COE_HUB_MODE=auto` (default):
 - Attempts live HTTP calls to `{COE_HUB_BASE_URL}` (`http://localhost:8000`).
-- If COE Hub is offline or `moie_bridge` endpoints are not deployed yet (404/connection error),
-  transparently serves deterministic seeded data matching Section 4.1 contracts so MOiE Platform
-  runs end-to-end immediately and switches to live COE Hub automatically once available.
+- Prefers the dedicated `/api/moie/*` bridge endpoints (spec §4.1). While the Hub does not
+  expose them, the same payloads are built from the Hub's native REST API with a Bearer JWT
+  (see `coe_hub_native.py`), so projects, teams, tasks, DSRs and bugs are real Hub data.
+- Seeded mock data is used ONLY when the Hub is unreachable (connection error) in `auto`/`mock` mode.
 """
 
 from __future__ import annotations
@@ -16,8 +17,10 @@ from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 import httpx
+import jwt
 
 from backend.config import get_settings
+from backend.services.coe_hub_native import HubNativeAdapter
 
 # Deterministic UUIDs for seeded fallback roster (matches MOIE_PLATFORM_SPEC.md examples)
 MOCK_PROJECT_AIDEV_ID = UUID("11111111-1111-4111-8111-111111111101")
@@ -115,6 +118,17 @@ class CoeHubClient:
         # Fallback in-memory notification store when COE Hub is offline
         self._fallback_notifications: List[Dict[str, Any]] = []
         self._idempotency_keys: set[str] = set()
+        # Users seen via the live Hub (id -> {name, email, role}); lets us name teammates
+        self._directory: Dict[str, Dict[str, Any]] = {}
+        # Recently seen user JWTs (token -> claims) used to call the Hub on background paths
+        self._tokens: Dict[str, Dict[str, Any]] = {}
+        self._service_token: Optional[tuple[str, float]] = None
+        self._bridge_retry_at: float = 0.0
+        self._native = HubNativeAdapter(
+            base_url=lambda: self.settings.COE_HUB_BASE_URL,
+            directory=self._directory,
+            default_timezone=lambda: self.settings.DEFAULT_TIMEZONE,
+        )
         self._seed_initial_notifications()
 
     def _seed_initial_notifications(self) -> None:
@@ -188,6 +202,92 @@ class CoeHubClient:
     def _allow_fallback(self) -> bool:
         return self.settings.COE_HUB_MODE in ("auto", "mock")
 
+    # ── Token handling (live Hub calls on behalf of users) ───────────────
+
+    @staticmethod
+    def _claims(token: str) -> Dict[str, Any]:
+        try:
+            return jwt.decode(token, options={"verify_signature": False})
+        except jwt.PyJWTError:
+            return {}
+
+    def remember_token(self, token: Optional[str]) -> None:
+        """Remember a user's Hub JWT so background paths can reuse it until it expires."""
+        if not token:
+            return
+        claims = self._claims(token)
+        if not claims.get("sub"):
+            return
+        now = time.time()
+        self._tokens = {t: c for t, c in self._tokens.items() if c.get("exp", 0) > now + 60}
+        self._tokens[token] = {**claims, "_seen": now}
+        if len(self._tokens) > 50:
+            oldest = sorted(self._tokens, key=lambda t: self._tokens[t]["_seen"])[:-50]
+            for t in oldest:
+                self._tokens.pop(t, None)
+
+    def _service_login_token(self) -> Optional[str]:
+        """Optional dedicated Hub account (COE_HUB_SERVICE_EMAIL/PASSWORD) for background jobs."""
+        email, password = self.settings.COE_HUB_SERVICE_EMAIL, self.settings.COE_HUB_SERVICE_PASSWORD
+        if not email or not password:
+            return None
+        if self._service_token and self._service_token[1] > time.time() + 300:
+            return self._service_token[0]
+        try:
+            with httpx.Client(timeout=5.0) as client:
+                resp = client.post(
+                    f"{self.settings.COE_HUB_BASE_URL}/api/auth/login",
+                    json={"email": email, "password": password},
+                )
+            if resp.status_code == 200:
+                token = resp.json()["access_token"]
+                exp = self._claims(token).get("exp", time.time() + 3600)
+                self._service_token = (token, float(exp))
+                return token
+        except httpx.RequestError:
+            pass
+        return None
+
+    def _pick_token(self, explicit: Optional[str] = None) -> Optional[str]:
+        if explicit:
+            self.remember_token(explicit)
+            return explicit
+        svc = self._service_login_token()
+        if svc:
+            return svc
+        now = time.time()
+        rank = {"admin": 0, "project_lead": 1, "lead": 1}
+        live = [(t, c) for t, c in self._tokens.items() if c.get("exp", 0) > now + 60]
+        if not live:
+            return None
+        live.sort(key=lambda tc: (rank.get(tc[1].get("role"), 2), -tc[1]["_seen"]))
+        return live[0][0]
+
+    def _bridge_get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        """Try a dedicated `/api/moie/*` bridge endpoint; None if the Hub does not provide it."""
+        if time.time() < self._bridge_retry_at:
+            return None
+        with httpx.Client(timeout=3.0) as client:
+            resp = client.get(
+                f"{self.settings.COE_HUB_BASE_URL}{path}", params=params, headers=self._service_headers()
+            )
+        if resp.status_code == 200:
+            self._mark_online()
+            return resp.json()
+        self._bridge_retry_at = time.time() + 600  # not deployed / key rejected: don't hammer it
+        return None
+
+    def _native_call(self, build, explicit_token: Optional[str], empty: Dict[str, Any]) -> Dict[str, Any]:
+        """Build a payload from the Hub's native API with a delegated token (empty if no token)."""
+        token = self._pick_token(explicit_token)
+        if not token:
+            return empty
+        result = build(token, self._claims(token))
+        self._mark_online()
+        result["source"] = "coe_hub_live"
+        result["bridge"] = "native"
+        return result
+
     # ── Auth & Profile ────────────────────────────────────────────────────
 
     def login(self, email: str, password: str) -> Optional[Dict[str, Any]]:
@@ -203,6 +303,11 @@ class CoeHubClient:
                     self._mark_online()
                     data = resp.json()
                     data["source"] = "coe_hub_live"
+                    self.remember_token(data.get("access_token"))
+                    if data.get("user_id"):
+                        self._directory.setdefault(str(data["user_id"]), {}).update(
+                            {"id": str(data["user_id"]), "name": data.get("name"), "email": email, "role": data.get("role")}
+                        )
                     return data
                 if resp.status_code == 401:
                     self._mark_online()
@@ -245,6 +350,8 @@ class CoeHubClient:
         if cached and (now - cached[0]) < self._cache_ttl_sec:
             return cached[1]
 
+        if bearer_token:
+            self.remember_token(bearer_token)
         if self._use_live() and bearer_token:
             headers = {"Authorization": f"Bearer {bearer_token}"}
             for path in ("/api/auth/me", "/api/users/me"):
@@ -267,9 +374,22 @@ class CoeHubClient:
                     self._mark_offline()
                     break
 
+        # Live Hub directory (teammates/leads learned from roster & context calls)
+        known = self._directory.get(cache_key)
+        if known and known.get("name") and self._last_live_check_ok:
+            profile = {
+                "id": cache_key,
+                "name": known["name"],
+                "email": known.get("email") or f"{cache_key}@unknown",
+                "role": known.get("role") or role_hint,
+                "picture": None,
+            }
+            self._user_cache[cache_key] = (now, profile)
+            return profile
+
         # Fallback profile lookup
         mock = MOCK_USERS.get(cache_key)
-        if mock:
+        if mock and not self._last_live_check_ok:
             profile = {
                 "id": mock["id"],
                 "name": mock["name"],
@@ -305,20 +425,20 @@ class CoeHubClient:
 
     # ── Bridge Endpoint 1: Roster ─────────────────────────────────────────
 
-    def get_roster(self) -> Dict[str, Any]:
-        """Fetch active projects, leads, testers, and skills from COE Hub `/api/moie/roster`."""
+    def get_roster(self, bearer_token: Optional[str] = None) -> Dict[str, Any]:
+        """Active projects, leads, testers and skills: `/api/moie/roster`, else built from native Hub APIs."""
         if self._use_live():
             try:
-                with httpx.Client(timeout=1.0) as client:
-                    resp = client.get(
-                        f"{self.settings.COE_HUB_BASE_URL}/api/moie/roster",
-                        headers=self._service_headers(),
-                    )
-                if resp.status_code == 200:
-                    self._mark_online()
-                    data = resp.json()
+                data = self._bridge_get("/api/moie/roster")
+                if data is not None:
                     data["source"] = "coe_hub_live"
                     return data
+                return self._native_call(
+                    lambda tok, _c: self._native.build_roster(tok),
+                    bearer_token,
+                    {"synced_at": datetime.now(timezone.utc).isoformat(), "projects": [],
+                     "source": "coe_hub_live_no_token"},
+                )
             except httpx.RequestError:
                 self._mark_offline()
                 if not self._allow_fallback():
@@ -423,30 +543,58 @@ class CoeHubClient:
         user_id: UUID,
         days: int = 14,
         project_id: Optional[UUID] = None,
+        bearer_token: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Fetch 14-day COE Hub work signals for a tester."""
+        """14-day work signals for a tester: `/api/moie/context/user/{id}`, else built from native Hub APIs."""
         if self._use_live():
             params: Dict[str, Any] = {"days": days}
             if project_id:
                 params["project_id"] = str(project_id)
             try:
-                with httpx.Client(timeout=1.0) as client:
-                    resp = client.get(
-                        f"{self.settings.COE_HUB_BASE_URL}/api/moie/context/user/{user_id}",
-                        params=params,
-                        headers=self._service_headers(),
-                    )
-                if resp.status_code == 200:
-                    self._mark_online()
-                    data = resp.json()
+                data = self._bridge_get(f"/api/moie/context/user/{user_id}", params)
+                if data is not None:
                     data["source"] = "coe_hub_live"
                     return data
+                return self._native_call(
+                    lambda tok, claims: self._native.build_user_context(
+                        tok, str(user_id), days=days,
+                        project_id=str(project_id) if project_id else None,
+                        token_sub=claims.get("sub"),
+                    ),
+                    bearer_token,
+                    self._empty_user_context(user_id, days),
+                )
             except httpx.RequestError:
                 self._mark_offline()
                 if not self._allow_fallback():
                     raise
 
         return self._build_mock_user_context(user_id, days=days)
+
+    def _empty_user_context(self, user_id: UUID, days: int) -> Dict[str, Any]:
+        """Live Hub reachable but no user token seen yet: empty (not seeded) context."""
+        known = self._directory.get(str(user_id), {})
+        return {
+            "source": "coe_hub_live_no_token",
+            "user": {
+                "id": str(user_id),
+                "name": known.get("name") or f"User {str(user_id)[:8]}",
+                "email": known.get("email") or f"{user_id}@unknown",
+                "role": known.get("role") or "tester",
+                "presence_status": "available",
+                "capacity_hours_per_day": 8.0,
+            },
+            "window_days": days,
+            "tasks": {"summary": {"total": 0, "pending": 0, "in_progress": 0, "submitted": 0},
+                      "items": [], "monthly_completed_counts": []},
+            "dsrs": {"submitted_count": 0, "streak_days": 0, "recent": []},
+            "bugs": {"total_reported": 0, "by_severity": {}, "rejected_duplicate_notes_count": 0, "recent": []},
+            "testsmith": {"ai_runs_total": 0, "ai_runs_approved": 0, "authored_cases_approved": 0,
+                          "open_run_cases": [], "executed_results_count": 0, "review_notes": []},
+            "skills": {"marks": [], "lead_evaluations": []},
+            "checkpoints": {"total": 0, "no_blockers": 0, "blockers_reported": 0, "recent_blockers": []},
+            "calendar_events": [],
+        }
 
     def _build_mock_user_context(self, user_id: UUID, days: int = 14) -> Dict[str, Any]:
         uid_str = str(user_id)
@@ -624,20 +772,23 @@ class CoeHubClient:
 
     # ── Bridge Endpoint 3: Lead Team Context ──────────────────────────────
 
-    def get_lead_team_context(self, lead_id: UUID, days: int = 7) -> Dict[str, Any]:
+    def get_lead_team_context(
+        self, lead_id: UUID, days: int = 7, bearer_token: Optional[str] = None
+    ) -> Dict[str, Any]:
         if self._use_live():
             try:
-                with httpx.Client(timeout=1.0) as client:
-                    resp = client.get(
-                        f"{self.settings.COE_HUB_BASE_URL}/api/moie/context/lead/{lead_id}/team",
-                        params={"days": days},
-                        headers=self._service_headers(),
-                    )
-                if resp.status_code == 200:
-                    self._mark_online()
-                    data = resp.json()
+                data = self._bridge_get(f"/api/moie/context/lead/{lead_id}/team", {"days": days})
+                if data is not None:
                     data["source"] = "coe_hub_live"
                     return data
+                return self._native_call(
+                    lambda tok, claims: self._native.build_lead_team_context(
+                        tok, str(lead_id), days=days, is_admin=claims.get("role") == "admin"
+                    ),
+                    bearer_token,
+                    {"source": "coe_hub_live_no_token", "lead_id": str(lead_id), "window_days": days,
+                     "operational_metrics": {}, "projects": []},
+                )
             except httpx.RequestError:
                 self._mark_offline()
                 if not self._allow_fallback():
@@ -663,7 +814,7 @@ class CoeHubClient:
     def push_notification(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Push mentoring notification into COE Hub's shared notifications table."""
         idem_key = payload.get("idempotency_key")
-        if self._use_live():
+        if self._use_live() and time.time() >= self._bridge_retry_at:
             try:
                 with httpx.Client(timeout=1.0) as client:
                     resp = client.post(
@@ -674,6 +825,8 @@ class CoeHubClient:
                 if resp.status_code in (200, 201):
                     self._mark_online()
                     return resp.json()
+                # Hub has no /api/moie/notifications yet: keep MOiE-originated alerts locally
+                self._bridge_retry_at = time.time() + 600
             except httpx.RequestError:
                 self._mark_offline()
                 if not self._allow_fallback():
@@ -712,7 +865,10 @@ class CoeHubClient:
                     )
                 if resp.status_code == 200:
                     self._mark_online()
-                    return resp.json()
+                    hub_notes = resp.json()
+                    local = [n for n in self._fallback_notifications if n["user_id"] == str(user_id)]
+                    merged = (hub_notes if isinstance(hub_notes, list) else []) + local
+                    return sorted(merged, key=lambda n: n.get("created_at") or "", reverse=True)
             except httpx.RequestError:
                 self._mark_offline()
         uid = str(user_id)
@@ -728,7 +884,11 @@ class CoeHubClient:
                     )
                 if resp.status_code == 200:
                     self._mark_online()
-                    return int(resp.json().get("unread", 0))
+                    local_unread = sum(
+                        1 for n in self._fallback_notifications
+                        if n["user_id"] == str(user_id) and n["status"] != "READ"
+                    )
+                    return int(resp.json().get("unread", 0)) + local_unread
             except httpx.RequestError:
                 self._mark_offline()
         uid = str(user_id)
@@ -744,6 +904,7 @@ class CoeHubClient:
         notification_ids: List[str],
         bearer_token: Optional[str] = None,
     ) -> int:
+        local_count = self._mark_local_read(user_id, notification_ids)
         if self._use_live() and bearer_token:
             try:
                 with httpx.Client(timeout=1.0) as client:
@@ -754,10 +915,12 @@ class CoeHubClient:
                     )
                 if resp.status_code == 200:
                     self._mark_online()
-                    return int(resp.json().get("marked_read", 0))
+                    return int(resp.json().get("marked_read", 0)) + local_count
             except httpx.RequestError:
                 self._mark_offline()
+        return local_count
 
+    def _mark_local_read(self, user_id: UUID, notification_ids: List[str]) -> int:
         uid = str(user_id)
         id_set = set(notification_ids)
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -778,6 +941,13 @@ class CoeHubClient:
         notification_id: str,
         bearer_token: Optional[str] = None,
     ) -> bool:
+        uid_local = str(user_id)
+        if any(n["user_id"] == uid_local and n["id"] == notification_id for n in self._fallback_notifications):
+            self._fallback_notifications = [
+                n for n in self._fallback_notifications
+                if not (n["user_id"] == uid_local and n["id"] == notification_id)
+            ]
+            return True
         if self._use_live() and bearer_token:
             try:
                 with httpx.Client(timeout=1.0) as client:
@@ -801,6 +971,9 @@ class CoeHubClient:
         return len(self._fallback_notifications) < before
 
     def clear_notifications(self, user_id: UUID, bearer_token: Optional[str] = None) -> int:
+        local_before = len(self._fallback_notifications)
+        self._fallback_notifications = [n for n in self._fallback_notifications if n["user_id"] != str(user_id)]
+        local_cleared = local_before - len(self._fallback_notifications)
         if self._use_live() and bearer_token:
             try:
                 with httpx.Client(timeout=1.0) as client:
@@ -810,14 +983,10 @@ class CoeHubClient:
                     )
                 if resp.status_code == 200:
                     self._mark_online()
-                    return int(resp.json().get("cleared", 0))
+                    return int(resp.json().get("cleared", 0)) + local_cleared
             except httpx.RequestError:
                 self._mark_offline()
-
-        uid = str(user_id)
-        before = len(self._fallback_notifications)
-        self._fallback_notifications = [n for n in self._fallback_notifications if n["user_id"] != uid]
-        return before - len(self._fallback_notifications)
+        return local_cleared
 
 
 coe_hub_client = CoeHubClient()

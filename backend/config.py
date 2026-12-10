@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     # auto = try live COE Hub first, fall back cleanly to seeded mock mode when offline/404
     # live = require live COE Hub | mock = always use local mock/seed mode
     COE_HUB_MODE: str = "auto"
+    # Optional dedicated COE Hub account used for background jobs (startup roster sync, scheduler).
+    # Without it, background paths reuse the most recent logged-in user's Hub token.
+    COE_HUB_SERVICE_EMAIL: str = ""
+    COE_HUB_SERVICE_PASSWORD: str = ""
     MOIE_WEBHOOK_SECRET: str = "moie_dev_hmac_webhook_secret_change_in_prod"
 
     # Shared JWT Auth (must match COE Hub SECRET_KEY & ALGORITHM)

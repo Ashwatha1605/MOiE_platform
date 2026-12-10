@@ -23,12 +23,26 @@ router = APIRouter()
 
 
 def _build_activity_series(coe_ctx: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
-    monthly = coe_ctx.get("tasks", {}).get("monthly_completed_counts") or [
-        {"month": "2026-09", "tasks": 11, "test_runs": 5, "dsrs": 19},
-        {"month": "2026-10", "tasks": 14, "test_runs": 6, "dsrs": 20},
-        {"month": "2026-11", "tasks": 18, "test_runs": 9, "dsrs": 21},
-        {"month": "2026-12", "tasks": 8, "test_runs": 4, "dsrs": 9},
+    live_activity = coe_ctx.get("tasks", {}).get("activity")
+    monthly = coe_ctx.get("tasks", {}).get("monthly_completed_counts")
+    if monthly is None:
+        monthly = [
+            {"month": "2026-09", "tasks": 11, "test_runs": 5, "dsrs": 19},
+            {"month": "2026-10", "tasks": 14, "test_runs": 6, "dsrs": 20},
+            {"month": "2026-11", "tasks": 18, "test_runs": 9, "dsrs": 21},
+            {"month": "2026-12", "tasks": 8, "test_runs": 4, "dsrs": 9},
+        ]
+    monthly_out = [
+        {
+            "label": m.get("month", ""),
+            "tasks": m.get("tasks", 0),
+            "test_runs": m.get("test_runs", 0),
+            "dsrs": m.get("dsrs", 0),
+        }
+        for m in monthly
     ]
+    if live_activity:  # real COE Hub activity (daily / trailing-week counts)
+        return {"daily": live_activity["daily"], "weekly": live_activity["weekly"], "monthly": monthly_out}
     today = date.today()
     daily = []
     for offset in range(6, -1, -1):
@@ -55,15 +69,7 @@ def _build_activity_series(coe_ctx: Dict[str, Any]) -> Dict[str, List[Dict[str, 
     return {
         "daily": daily,
         "weekly": weekly,
-        "monthly": [
-            {
-                "label": m.get("month", ""),
-                "tasks": m.get("tasks", 0),
-                "test_runs": m.get("test_runs", 0),
-                "dsrs": m.get("dsrs", 0),
-            }
-            for m in monthly
-        ],
+        "monthly": monthly_out,
     }
 
 
@@ -99,6 +105,7 @@ def get_dashboard(
         current_user.id,
         days=14,
         project_id=profile.coe_project_id if profile else coe_project_id,
+        bearer_token=current_user.raw_token,
     )
     tracks = (
         db.query(MoieSkillTrack)
@@ -271,7 +278,9 @@ def get_lead_career_dashboard(
 ):
     """Lead — Career Dashboard (Section 10.3: SLA turnaround, standup cadence, pending Lead actions)."""
     managed_ids = PrivacyPolicyGuard.lead_managed_project_ids(db, current_user)
-    lead_ctx = coe_hub_client.get_lead_team_context(current_user.id, days=14)
+    lead_ctx = coe_hub_client.get_lead_team_context(
+        current_user.id, days=14, bearer_token=current_user.raw_token
+    )
     ops = lead_ctx.get("operational_metrics", {})
 
     profiles = (
@@ -325,24 +334,30 @@ def get_lead_career_dashboard(
             }
         )
 
-    sla_hours = float(ops.get("avg_approval_turnaround_hours", 3.4))
-    sla_score = max(40, min(100, int(round(100 - max(0.0, sla_hours - 1.5) * 8))))
-    standup_rate = int(ops.get("standup_completion_rate_pct", 92))
-    dsr_rate = int(ops.get("dsr_compliance_pct", 94))
+    # Metrics the Hub could not compute (e.g. no approvals yet) stay None instead of a made-up default
+    raw_sla = ops.get("avg_approval_turnaround_hours")
+    sla_hours = float(raw_sla) if raw_sla is not None else None
+    sla_score = (
+        max(40, min(100, int(round(100 - max(0.0, sla_hours - 1.5) * 8)))) if sla_hours is not None else None
+    )
+    standup_rate = int(ops["standup_completion_rate_pct"]) if ops.get("standup_completion_rate_pct") is not None else None
+    dsr_rate = int(ops["dsr_compliance_pct"]) if ops.get("dsr_compliance_pct") is not None else None
+    load_pct = ops.get("team_allocation_avg_pct")
     onboard_pct = (
         int(round(((len(profiles) - len(pending_onboarding)) / len(profiles)) * 100))
         if profiles
         else 100
     )
-    operational_health = int(round((sla_score + standup_rate + dsr_rate) / 3))
+    health_parts = [v for v in (sla_score, standup_rate, dsr_rate) if v is not None]
+    operational_health = int(round(sum(health_parts) / len(health_parts))) if health_parts else 0
 
     return {
         "user": {"id": str(current_user.id), "name": current_user.name, "role": current_user.role},
         "focus_tracks": [
             {
                 "title": "Review Turnaround SLA",
-                "metric": f"{sla_hours}h avg",
-                "progress_pct": sla_score,
+                "metric": f"{sla_hours}h avg" if sla_hours is not None else "No approvals yet",
+                "progress_pct": sla_score or 0,
                 "subtitle": "Bugsy & TestSmith approval velocity",
             },
             {
@@ -353,8 +368,8 @@ def get_lead_career_dashboard(
             },
             {
                 "title": "Delegation & Allocation Balance",
-                "metric": f"{ops.get('team_allocation_avg_pct', 84)}% avg load",
-                "progress_pct": min(100, int(ops.get("team_allocation_avg_pct", 84))),
+                "metric": f"{load_pct}% avg load" if load_pct is not None else "Load data unavailable",
+                "progress_pct": min(100, int(load_pct)) if load_pct is not None else 0,
                 "subtitle": "Balanced sprint distribution",
             },
         ],
@@ -365,7 +380,8 @@ def get_lead_career_dashboard(
             "dsr_compliance_pct": dsr_rate,
             "pending_approvals_count": ops.get("pending_approvals_count", 0),
         },
-        "activity_chart": [
+        "activity_chart": lead_ctx.get("activity_weekly")
+        or [
             {"label": "Wk -3", "allocations": 3, "approvals": 9, "standups": 5},
             {"label": "Wk -2", "allocations": 4, "approvals": 12, "standups": 5},
             {"label": "Wk -1", "allocations": 3, "approvals": 11, "standups": 4},

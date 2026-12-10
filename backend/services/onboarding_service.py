@@ -185,9 +185,17 @@ def compute_score_deltas(
     return deltas
 
 
-def sync_roster_from_coe_hub(db: Session, roster_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def sync_roster_from_coe_hub(
+    db: Session,
+    roster_override: Optional[Dict[str, Any]] = None,
+    bearer_token: Optional[str] = None,
+) -> Dict[str, Any]:
     """Sync active projects & teammates from COE Hub into `moie_project_sync` and `moie_onboarding_profiles`."""
-    roster = roster_override if roster_override is not None else coe_hub_client.get_roster()
+    roster = (
+        roster_override
+        if roster_override is not None
+        else coe_hub_client.get_roster(bearer_token=bearer_token)
+    )
     now = datetime.now(timezone.utc)
     synced_projects = 0
     new_pending_profiles = 0
@@ -251,7 +259,9 @@ def sync_roster_from_coe_hub(db: Session, roster_override: Optional[Dict[str, An
                 # Seed initial radar from COE Hub project skills
                 seeded_skills = dict(default_skill_map)
                 try:
-                    ctx = coe_hub_client.get_user_context(tester_id, days=14, project_id=coe_project_id)
+                    ctx = coe_hub_client.get_user_context(
+                        tester_id, days=14, project_id=coe_project_id, bearer_token=bearer_token
+                    )
                     for mark in ctx.get("skills", {}).get("marks", []):
                         sname = mark.get("skill_name")
                         if sname:
