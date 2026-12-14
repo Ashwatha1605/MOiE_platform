@@ -20,7 +20,8 @@ const DOT = {
   reflection: { color: "var(--emerald-400)", label: "Weekly review" },
   standup: { color: "var(--cyan-400)", label: "Standup" },
   wsr: { color: "var(--amber-400)", label: "WSR cut-off" },
-  feedback: { color: "var(--emerald-400)", label: "15-day pulse" },
+  audit_report: { color: "var(--violet-400)", label: "15-day audit report" },
+  feedback: { color: "var(--emerald-400)", label: "15-day feedback (after audit)" },
 };
 
 const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];

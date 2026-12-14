@@ -17,6 +17,7 @@ from backend.models.onboarding import (
     MoieOnboardingProfile,
     MoieProjectSync,
 )
+from backend.services.audit_report_service import generate_15day_audit_report
 from backend.services.coe_hub_client import coe_hub_client
 from backend.services.onboarding_service import snapshot_profile_scores
 
@@ -40,6 +41,7 @@ def run_15day_feedback_check(db: Session, as_of: Optional[date] = None) -> Dict[
     projects_by_id = {p.coe_project_id: p for p in db.query(MoieProjectSync).all()}
     notified = 0
     cycles_created = 0
+    audits_generated = 0
 
     for profile in due_profiles:
         pending = (
@@ -73,6 +75,28 @@ def run_15day_feedback_check(db: Session, as_of: Optional[date] = None) -> Dict[
         elif pending.due_date < today and pending.status == "pending":
             pending.status = "overdue"
 
+        # Auto-generate the 15-Day AI Mentoring Progress & Interaction Audit Report for the Lead
+        audit_summary_hint = ""
+        try:
+            audit_report = generate_15day_audit_report(
+                db,
+                profile,
+                generated_by="scheduler_15d",
+                as_of=today,
+                use_llm=False,
+            )
+            audits_generated += 1
+            comp = audit_report.comparison_json or {}
+            if comp.get("has_previous"):
+                audit_summary_hint = (
+                    f" Audit ready ({audit_report.overall_assessment}: "
+                    f"{len(comp.get('improved') or [])} improved ↑, {len(comp.get('decreased') or [])} decreased ↓)."
+                )
+            else:
+                audit_summary_hint = f" Baseline 15-day audit ready ({audit_report.overall_assessment})."
+        except Exception as exc:
+            logger.warning("Failed to auto-generate 15-day audit for %s: %s", profile.tester_id, exc)
+
         proj = projects_by_id.get(profile.coe_project_id)
         recipient_id = None
         if proj and proj.primary_lead_id:
@@ -87,8 +111,8 @@ def run_15day_feedback_check(db: Session, as_of: Optional[date] = None) -> Dict[
                 {
                     "user_id": recipient_id,
                     "type": "moie_15d_feedback_due",
-                    "title": f"15-Day Feedback Due: {tester_name}",
-                    "body": f"Time for your 2-minute 15-day pulse update for {tester_name} so MOiE can recalibrate their growth plan.",
+                    "title": f"15-Day Audit & Feedback Ready: {tester_name}",
+                    "body": f"Your 15-day MOiE audit report for {tester_name} is ready.{audit_summary_hint} Review it and submit your 15-day pulse update.",
                     "priority": "NORMAL",
                     "project_id": str(profile.coe_project_id),
                     "idempotency_key": f"moie-15d-feedback-{profile.id}-cycle-{pending.cycle_number}",
@@ -105,6 +129,7 @@ def run_15day_feedback_check(db: Session, as_of: Optional[date] = None) -> Dict[
         "checked_date": today.isoformat(),
         "due_profiles": len(due_profiles),
         "cycles_created": cycles_created,
+        "audits_generated": audits_generated,
         "notifications_sent": notified,
     }
 

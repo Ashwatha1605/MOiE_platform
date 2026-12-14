@@ -10,6 +10,7 @@ In `COE_HUB_MODE=auto` (default):
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -111,6 +112,13 @@ class CoeHubClient:
 
     def __init__(self) -> None:
         self._user_cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
+        self._ctx_cache: Dict[tuple, tuple[float, Dict[str, Any]]] = {}
+        self._ctx_cache_ttl_sec = 30.0
+        self._ctx_lock = threading.Lock()
+        self._bridge_http = httpx.Client(
+            timeout=3.0,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
         self._cache_ttl_sec = 60.0
         self._last_live_check_ok: Optional[bool] = None
         self._offline_until: float = 0.0
@@ -267,10 +275,9 @@ class CoeHubClient:
         """Try a dedicated `/api/moie/*` bridge endpoint; None if the Hub does not provide it."""
         if time.time() < self._bridge_retry_at:
             return None
-        with httpx.Client(timeout=3.0) as client:
-            resp = client.get(
-                f"{self.settings.COE_HUB_BASE_URL}{path}", params=params, headers=self._service_headers()
-            )
+        resp = self._bridge_http.get(
+            f"{self.settings.COE_HUB_BASE_URL}{path}", params=params, headers=self._service_headers()
+        )
         if resp.status_code == 200:
             self._mark_online()
             return resp.json()
@@ -292,9 +299,12 @@ class CoeHubClient:
 
     def login(self, email: str, password: str) -> Optional[Dict[str, Any]]:
         """Authenticate against COE Hub `/api/auth/login`, with seeded fallback in auto/mock mode."""
-        if self._use_live():
+        # Always attempt live COE Hub on explicit login (unless mode == 'mock') — never let a
+        # transient offline cooldown cause a real password change to fall back to MOCK_USERS.
+        if self.settings.COE_HUB_MODE in ("live", "auto"):
             try:
-                with httpx.Client(timeout=1.0) as client:
+                timeout = httpx.Timeout(connect=3.0, read=10.0, write=5.0, pool=3.0)
+                with httpx.Client(timeout=timeout) as client:
                     resp = client.post(
                         f"{self.settings.COE_HUB_BASE_URL}/api/auth/login",
                         json={"email": email, "password": password},
@@ -309,7 +319,7 @@ class CoeHubClient:
                             {"id": str(data["user_id"]), "name": data.get("name"), "email": email, "role": data.get("role")}
                         )
                     return data
-                if resp.status_code == 401:
+                if resp.status_code in (400, 401, 403):
                     self._mark_online()
                     return None
             except httpx.RequestError:
@@ -354,9 +364,10 @@ class CoeHubClient:
             self.remember_token(bearer_token)
         if self._use_live() and bearer_token:
             headers = {"Authorization": f"Bearer {bearer_token}"}
+            timeout = httpx.Timeout(connect=3.0, read=8.0, write=5.0, pool=3.0)
             for path in ("/api/auth/me", "/api/users/me"):
                 try:
-                    with httpx.Client(timeout=1.0) as client:
+                    with httpx.Client(timeout=timeout) as client:
                         resp = client.get(f"{self.settings.COE_HUB_BASE_URL}{path}", headers=headers)
                     if resp.status_code == 200:
                         self._mark_online()
@@ -544,9 +555,17 @@ class CoeHubClient:
         days: int = 14,
         project_id: Optional[UUID] = None,
         bearer_token: Optional[str] = None,
+        lite: bool = False,
     ) -> Dict[str, Any]:
         """14-day work signals for a tester: `/api/moie/context/user/{id}`, else built from native Hub APIs."""
         if self._use_live():
+            cache_key = ("user_ctx", str(user_id), days, str(project_id or ""), lite)
+            now = time.time()
+            with self._ctx_lock:
+                hit = self._ctx_cache.get(cache_key)
+            if hit and (now - hit[0]) < self._ctx_cache_ttl_sec:
+                return hit[1]
+
             params: Dict[str, Any] = {"days": days}
             if project_id:
                 params["project_id"] = str(project_id)
@@ -554,16 +573,26 @@ class CoeHubClient:
                 data = self._bridge_get(f"/api/moie/context/user/{user_id}", params)
                 if data is not None:
                     data["source"] = "coe_hub_live"
+                    with self._ctx_lock:
+                        if len(self._ctx_cache) > 300:
+                            self._ctx_cache.clear()
+                        self._ctx_cache[cache_key] = (now, data)
                     return data
-                return self._native_call(
+                res = self._native_call(
                     lambda tok, claims: self._native.build_user_context(
                         tok, str(user_id), days=days,
                         project_id=str(project_id) if project_id else None,
                         token_sub=claims.get("sub"),
+                        lite=lite,
                     ),
                     bearer_token,
                     self._empty_user_context(user_id, days),
                 )
+                with self._ctx_lock:
+                    if len(self._ctx_cache) > 300:
+                        self._ctx_cache.clear()
+                    self._ctx_cache[cache_key] = (now, res)
+                return res
             except httpx.RequestError:
                 self._mark_offline()
                 if not self._allow_fallback():

@@ -340,9 +340,9 @@ export default function CareerDashboard({ user, section = "overview", onNavigate
               tone="violet"
               eyebrow="Timeline"
               title="Activity timeline"
-              subtitle="DSRs, tasks, blockers, courses & milestones"
+              subtitle="DSRs, tasks, blockers, courses, 15-day audits & feedback"
               events={calEvents}
-              legendKeys={["dsr_submitted", "task_completed", "blocker_reported", "course_due", "milestone"]}
+              legendKeys={["dsr_submitted", "task_completed", "blocker_reported", "course_due", "audit_report", "feedback"]}
             />
           ),
         },

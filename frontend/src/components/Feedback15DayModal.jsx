@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowRight, ArrowUp, Sparkles, TrendingUp, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, FileText, Loader2, Lock, Printer, Sparkles, TrendingUp, X } from "lucide-react";
 import {
   Legend,
   PolarAngleAxis,
@@ -41,15 +41,25 @@ export default function Feedback15DayModal({ testerId, testerName, projectId, on
   const [error, setError] = useState("");
   const [before, setBefore] = useState(null);
   const [form, setForm] = useState(null);
+  const [latestAudit, setLatestAudit] = useState(null);
+  const [currentCycleNum, setCurrentCycleNum] = useState(1);
+  const [auditReportReady, setAuditReportReady] = useState(false);
+  const [generatingAudit, setGeneratingAudit] = useState(false);
 
   useEffect(() => {
     let active = true;
     (async () => {
       setLoading(true);
       try {
-        const res = await api.get15DayFeedback(testerId, projectId);
+        const [res, auditRes] = await Promise.all([
+          api.get15DayFeedback(testerId, projectId),
+          api.listTeammateAuditReports(testerId, projectId).catch(() => null),
+        ]);
         if (!active) return;
         setBefore(res.previous_scores);
+        setCurrentCycleNum(res.current_cycle_number || 1);
+        setAuditReportReady(Boolean(res.audit_report_ready));
+        setLatestAudit(auditRes?.latest || null);
         setForm({
           ...res.previous_scores,
           technical_skills_json: { ...(res.previous_scores?.technical_skills_json || {}) },
@@ -67,6 +77,36 @@ export default function Feedback15DayModal({ testerId, testerName, projectId, on
       active = false;
     };
   }, [testerId, projectId]);
+
+  const handleGenerateRequiredAudit = async () => {
+    setGeneratingAudit(true);
+    setError("");
+    try {
+      const forceNew = Boolean(latestAudit && latestAudit.cycle_number < currentCycleNum);
+      const generated = await api.generateTeammateAuditReport(testerId, projectId, forceNew);
+      setLatestAudit(generated);
+      setAuditReportReady(true);
+    } catch (err) {
+      setError(err.message || "Could not generate 15-day audit report");
+    } finally {
+      setGeneratingAudit(false);
+    }
+  };
+
+  const handleOpenAuditDoc = async () => {
+    if (!latestAudit) return;
+    try {
+      const htmlStr = await api.fetchTeammateAuditDocumentHtml(testerId, latestAudit.id);
+      const win = window.open("", "_blank");
+      if (win) {
+        win.document.open();
+        win.document.write(htmlStr);
+        win.document.close();
+      }
+    } catch {
+      // ignore
+    }
+  };
 
   const radarData = useMemo(() => {
     if (!before || !form) return [];
@@ -153,6 +193,69 @@ export default function Feedback15DayModal({ testerId, testerName, projectId, on
               {error && (
                 <div style={{ background: "rgba(244,63,94,0.16)", color: "#fda4af", padding: 12, borderRadius: 12, fontSize: 13 }}>
                   {error}
+                </div>
+              )}
+
+              {/* Step 1 Gate: 15-Day Audit Report Required Before Submitting Feedback */}
+              {!auditReportReady ? (
+                <div
+                  className="dim-card"
+                  style={{
+                    background: "rgba(245,158,11,0.12)",
+                    borderColor: "rgba(251,191,36,0.42)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <Lock size={15} color="#fcd34d" />
+                      <span style={{ fontWeight: 700, fontSize: 13.5, color: "#fef3c7" }}>
+                        Step 1 Required: Generate Cycle #{currentCycleNum} 15-Day Audit Report First
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ fontSize: 12, padding: "6px 12px" }}
+                      disabled={generatingAudit}
+                      onClick={handleGenerateRequiredAudit}
+                    >
+                      {generatingAudit ? <Loader2 size={13} className="spin" /> : <FileText size={13} />}
+                      {generatingAudit ? "Generating Audit..." : `Generate Cycle #${currentCycleNum} Audit Report`}
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "rgba(254,243,199,0.85)", lineHeight: 1.55 }}>
+                    Leads must review the 15-Day AI Mentoring Audit Report (showing what improved ↑ and decreased ↓) before submitting 15-day feedback. Generate it above to unlock submission.
+                  </div>
+                </div>
+              ) : latestAudit && (
+                <div
+                  className="dim-card"
+                  style={{
+                    background: "rgba(99,102,241,0.10)",
+                    borderColor: "rgba(129,140,248,0.34)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <FileText size={15} color="#a5b4fc" />
+                      <span style={{ fontWeight: 700, fontSize: 13.5 }}>
+                        15-Day Audit Ready (Cycle #{latestAudit.cycle_number} · {latestAudit.reporting_period})
+                      </span>
+                      <span className="badge badge-indigo">{latestAudit.overall_assessment}</span>
+                      {latestAudit.comparison?.has_previous && (
+                        <>
+                          <span className="badge badge-green">↑ {latestAudit.improved_count} Improved</span>
+                          <span className="badge badge-red">↓ {latestAudit.decreased_count} Decreased</span>
+                        </>
+                      )}
+                    </div>
+                    <button type="button" className="btn btn-secondary" style={{ fontSize: 12, padding: "5px 10px" }} onClick={handleOpenAuditDoc}>
+                      <Printer size={13} /> Open Full Audit Document
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "rgba(255,255,255,0.82)", lineHeight: 1.55 }}>
+                    {latestAudit.comparison?.summary_line || latestAudit.report?.section_j?.commentary}
+                  </div>
                 </div>
               )}
 
@@ -302,9 +405,14 @@ export default function Feedback15DayModal({ testerId, testerName, projectId, on
             <button type="button" className="btn btn-secondary" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-emerald" disabled={loading || submitting}>
-              <Sparkles size={15} />
-              {submitting ? "Recalibrating..." : "Submit Delta & Recalibrate"}
+            <button
+              type="submit"
+              className="btn btn-emerald"
+              disabled={loading || submitting || !auditReportReady}
+              title={!auditReportReady ? `Generate Cycle #${currentCycleNum} 15-Day Audit Report first` : undefined}
+            >
+              {!auditReportReady ? <Lock size={14} /> : <Sparkles size={15} />}
+              {submitting ? "Recalibrating..." : !auditReportReady ? "Generate Audit Report First" : "Submit Delta & Recalibrate"}
             </button>
           </div>
         </div>

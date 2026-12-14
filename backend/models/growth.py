@@ -114,3 +114,38 @@ class MoieWeeklyDigest(Base):
     improvement_areas = Column(JSONBType, nullable=False, default=list)
     next_suggestions = Column(JSONBType, nullable=False, default=list)
     generated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class MoieAuditReport(Base):
+    """Auto-generated 15-Day AI Mentoring Progress & Interaction Audit (Career-Only, Manager Review)."""
+
+    __tablename__ = "moie_audit_reports"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "coe_project_id",
+            "cycle_number",
+            name="uq_moie_audit_report_user_proj_cycle",
+        ),
+    )
+
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(Uuid(as_uuid=True), nullable=False, index=True)
+    coe_project_id = Column(Uuid(as_uuid=True), nullable=False, index=True)
+    onboarding_profile_id = Column(
+        Uuid(as_uuid=True),
+        ForeignKey("moie_onboarding_profiles.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    cycle_number = Column(Integer, nullable=False, default=1)
+    period_start = Column(Date, nullable=False)
+    period_end = Column(Date, nullable=False)
+    overall_assessment = Column(String(60), nullable=False, default="Steady Progress")
+    metrics_snapshot = Column(JSONBType, nullable=False, default=dict)
+    comparison_json = Column(JSONBType, nullable=False, default=dict)
+    report_json = Column(JSONBType, nullable=False, default=dict)
+    report_markdown = Column(Text, nullable=False, default="")
+    generated_by = Column(String(30), nullable=False, default="scheduler_15d")  # scheduler_15d | lead_manual
+    generated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+

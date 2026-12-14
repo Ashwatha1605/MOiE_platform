@@ -12,8 +12,10 @@ errors (401/403/404) degrade to "no data" for that sub-resource.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
@@ -105,26 +107,41 @@ class HubNativeAdapter:
         self._ttl = cache_ttl
         self._tz = default_timezone
         self._cache: Dict[tuple, tuple[float, Any]] = {}
+        self._cache_lock = threading.Lock()
+        self._inflight: Dict[tuple, threading.Lock] = {}
+        self._http = httpx.Client(
+            timeout=self._timeout,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
 
     # ── HTTP ──────────────────────────────────────────────────────────────
 
     def _get(self, token: str, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
         key = (token, path, tuple(sorted((params or {}).items())))
-        hit = self._cache.get(key)
         now = time.time()
-        if hit and now - hit[0] < self._ttl:
-            return hit[1]
-        with httpx.Client(timeout=self._timeout) as client:
-            resp = client.get(
+        with self._cache_lock:
+            hit = self._cache.get(key)
+            if hit and now - hit[0] < self._ttl:
+                return hit[1]
+            key_lock = self._inflight.setdefault(key, threading.Lock())
+        with key_lock:
+            now = time.time()
+            with self._cache_lock:
+                hit = self._cache.get(key)
+            if hit and now - hit[0] < self._ttl:
+                return hit[1]
+            resp = self._http.get(
                 f"{self._base_url()}{path}",
                 params=params,
                 headers={"Authorization": f"Bearer {token}"},
             )
-        data = resp.json() if resp.status_code == 200 else None
-        if len(self._cache) > 500:
-            self._cache.clear()
-        self._cache[key] = (now, data)
-        return data
+            data = resp.json() if resp.status_code == 200 else None
+            with self._cache_lock:
+                if len(self._cache) > 500:
+                    self._cache.clear()
+                    self._inflight.clear()
+                self._cache[key] = (time.time(), data)
+            return data
 
     def _remember(self, uid: Any, name: Any, email: Any, role: str = "tester", **extra: Any) -> None:
         if not uid:
@@ -212,6 +229,7 @@ class HubNativeAdapter:
         days: int = 14,
         project_id: Optional[str] = None,
         token_sub: Optional[str] = None,
+        lite: bool = False,
     ) -> Dict[str, Any]:
         uid = str(user_id)
         now = datetime.now(timezone.utc)
@@ -238,12 +256,36 @@ class HubNativeAdapter:
 
         for p in projects:
             pid = str(p["id"])
-            for t in self._testers(token, pid):
-                if str(t["id"]) == uid:
+            # Fetch project-scoped resources concurrently (reusing keep-alive pool + 45s cache)
+            fetch_jobs: Dict[str, tuple[str, Optional[Dict[str, Any]]]] = {
+                "testers": (f"/api/projects/{pid}/testers", None),
+                "allocated": (f"/api/projects/{pid}/allocated-tasks", None),
+                "reports": (f"/api/projects/{pid}/reports", None),
+                "dsrs": ("/api/standup/dsrs", {"project_id": pid, "limit": 200}),
+            }
+            if token_sub == uid:
+                fetch_jobs["own"] = (f"/api/projects/{pid}/my-assignments", None)
+            if not lite:
+                fetch_jobs["bugs"] = (f"/api/bugs/project/{pid}", None)
+                fetch_jobs["runs"] = ("/api/test-cases/history", {"project_id": pid, "limit": 200})
+                fetch_jobs["matrix"] = (f"/api/projects/{pid}/skill-matrix", None)
+
+            fetched: Dict[str, Any] = {}
+            with ThreadPoolExecutor(max_workers=len(fetch_jobs)) as pool:
+                futs = {k: pool.submit(self._get, token, path, prm) for k, (path, prm) in fetch_jobs.items()}
+                for k, fut in futs.items():
+                    fetched[k] = fut.result()
+
+            raw_testers = fetched.get("testers")
+            p_testers = raw_testers if isinstance(raw_testers, list) else []
+            for t in p_testers:
+                self._remember(t.get("id"), t.get("name"), t.get("email"), t.get("role", "tester"),
+                               presence_status=(t.get("presence") or {}).get("status"))
+                if str(t.get("id")) == uid:
                     user_row = t
 
-            allocated = self._get(token, f"/api/projects/{pid}/allocated-tasks")
-            own = self._get(token, f"/api/projects/{pid}/my-assignments") if token_sub == uid else None
+            allocated = fetched.get("allocated")
+            own = fetched.get("own")
             own_by_id = {str(a["id"]): a for a in own or [] if isinstance(a, dict)}
             for a in allocated if isinstance(allocated, list) else []:
                 if str(a.get("tester_id")) != uid:
@@ -254,20 +296,20 @@ class HubNativeAdapter:
             if not isinstance(allocated, list) and own:
                 tasks += [{**a, "project_id": pid, "task": a.get("change_summary")} for a in own]
 
-            for r in self._get(token, f"/api/projects/{pid}/reports") or []:
+            for r in fetched.get("reports") or []:
                 if str(r.get("tester_id")) == uid:
                     reports.append(r)
-            for d in self._get(token, "/api/standup/dsrs", {"project_id": pid, "limit": 200}) or []:
+            for d in fetched.get("dsrs") or []:
                 if str(d.get("tester_id")) == uid:
                     dsrs.append(d)
-            for b in self._get(token, f"/api/bugs/project/{pid}") or []:
+            for b in fetched.get("bugs") or []:
                 if str(b.get("reported_by")) == uid:
                     bugs.append(b)
-            for r in self._get(token, "/api/test-cases/history", {"project_id": pid, "limit": 200}) or []:
+            for r in fetched.get("runs") or []:
                 if str(r.get("user_id")) == uid:
                     runs.append(r)
 
-            matrix = self._get(token, f"/api/projects/{pid}/skill-matrix")
+            matrix = fetched.get("matrix")
             if isinstance(matrix, dict):
                 names = {str(s["id"]): s.get("name") for s in matrix.get("skills", [])}
                 for row in matrix.get("rows", []):
@@ -355,7 +397,7 @@ class HubNativeAdapter:
                 if r.get("is_blocked"):
                     cal[day].add("blocker_reported")
 
-        evaluations = self._get(token, f"/api/testers/{uid}/evaluations")
+        evaluations = [] if lite else self._get(token, f"/api/testers/{uid}/evaluations")
         evaluations = evaluations if isinstance(evaluations, list) else []
 
         # ── user block

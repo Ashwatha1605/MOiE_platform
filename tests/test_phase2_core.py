@@ -359,7 +359,14 @@ def test_15day_feedback_delta_and_itransform_launch_progress(client):
     assert prog.status_code == 200
     assert prog.json()["status"] == "completed"
 
-    # Submit 15-day delta feedback
+    # Submitting 15-day feedback BEFORE generating the 15-day audit report MUST be blocked (409)
+    prefill_before = client.get(
+        f"/api/onboarding/profile/{MOCK_TESTER_ASH_ID}/feedback",
+        headers=lead_headers,
+    )
+    assert prefill_before.status_code == 200
+    assert prefill_before.json()["audit_report_ready"] is False
+
     fb_payload = {
         "productivity_baseline_pct": 75,  # +13%
         "productivity_target_pct": 92,    # +4%
@@ -381,6 +388,31 @@ def test_15day_feedback_delta_and_itransform_launch_progress(client):
         "improvement_notes": "Owned Playwright smoke suite independently!",
         "next_15d_focus": "Lead security negative payload reviews",
     }
+    blocked_fb = client.post(
+        f"/api/onboarding/profile/{MOCK_TESTER_ASH_ID}/feedback",
+        headers=lead_headers,
+        json=fb_payload,
+    )
+    assert blocked_fb.status_code == 409
+
+    # Generate Cycle #1 15-Day Audit Report -> unlocks feedback AND appears on Lead & Tester Calendars
+    gen_audit = client.post(
+        f"/api/teams/{MOCK_TESTER_ASH_ID}/audit-reports/generate",
+        headers=lead_headers,
+        json={"force_new_cycle": False},
+    )
+    assert gen_audit.status_code == 201
+
+    lead_dash = client.get("/api/dashboard/lead", headers=lead_headers).json()
+    cal_types = {m["type"] for m in lead_dash["calendar_milestones"]}
+    assert "audit_report" in cal_types
+    assert "feedback" in cal_types
+
+    ash_dash = client.get("/api/dashboard?scope=career", headers=ash_headers).json()
+    ash_cal_types = {t for ev in ash_dash["calendar_events"] for t in (ev.get("types") or [])}
+    assert "audit_report" in ash_cal_types
+    assert "feedback" in ash_cal_types
+
     fb = client.post(
         f"/api/onboarding/profile/{MOCK_TESTER_ASH_ID}/feedback",
         headers=lead_headers,
@@ -392,3 +424,42 @@ def test_15day_feedback_delta_and_itransform_launch_progress(client):
     assert fb_body["deltas"]["proactiveness_score"]["direction"] == "up"
     assert fb_body["deltas"]["proactiveness_score"]["delta"] == 1
     assert fb_body["deltas"]["technical_skills_json"]["Playwright Automation"]["delta"] == 2
+
+
+def test_multi_project_tester_stays_unlocked_when_onboarded_on_one_project(client, test_db):
+    from datetime import datetime, timedelta, timezone
+    from backend.models.onboarding import MoieOnboardingProfile
+    from backend.services.coe_hub_client import MOCK_PROJECT_PAYCORE_ID
+
+    lead_headers = _auth_header(MOCK_LEAD_BADARI_ID, "project_lead")
+    ash_headers = _auth_header(MOCK_TESTER_ASH_ID, "tester")
+
+    # 1. Lead onboards Ash on AI Development -> status = active
+    onb = client.post(
+        f"/api/onboarding/profile/{MOCK_TESTER_ASH_ID}",
+        headers=lead_headers,
+        json=_valid_13_dim_payload(),
+    )
+    assert onb.status_code == 200
+
+    # 2. A newer pending_onboarding row exists for Ash on a 2nd project (e.g. from roster sync)
+    newer_ts = datetime.now(timezone.utc) + timedelta(minutes=5)
+    test_db.add(
+        MoieOnboardingProfile(
+            tester_id=MOCK_TESTER_ASH_ID,
+            coe_project_id=MOCK_PROJECT_PAYCORE_ID,
+            status="pending_onboarding",
+            technical_skills_json={"API Testing": 2},
+            updated_at=newer_ts,
+        )
+    )
+    test_db.commit()
+
+    # 3. Ash's Career Dashboard & Career Chat MUST stay UNLOCKED using the active profile!
+    dash = client.get("/api/dashboard?scope=career", headers=ash_headers)
+    assert dash.status_code == 200
+    assert dash.json()["locked"] is False
+
+    thr = client.post("/api/chat/threads", headers=ash_headers, json={"scope": "career"})
+    assert thr.status_code == 201
+

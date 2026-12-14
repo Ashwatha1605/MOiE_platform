@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.auth import AuthenticatedUser, PrivacyPolicyGuard, get_current_user, require_lead_user
 from backend.database import get_db
-from backend.models.growth import MoieGoal, MoiePersonalTask, MoieSkillTrack, MoieWeeklyDigest
+from backend.models.growth import MoieAuditReport, MoieGoal, MoiePersonalTask, MoieSkillTrack, MoieWeeklyDigest
 from backend.models.itransform import MoieITransformEnrollment
 from backend.models.onboarding import MoieOnboardingProfile, MoieProjectSync
 from backend.services.coe_hub_client import coe_hub_client
@@ -90,7 +90,17 @@ def get_dashboard(
         )
         if coe_project_id:
             q = q.filter(MoieOnboardingProfile.coe_project_id == coe_project_id)
-        profile = q.order_by(MoieOnboardingProfile.updated_at.desc()).first()
+            profile = q.order_by(MoieOnboardingProfile.updated_at.desc()).first()
+        else:
+            # Prefer an active onboarded profile across any project so a pending/archived
+            # row on another project never locks out an already-onboarded tester.
+            profile = (
+                q.filter(MoieOnboardingProfile.status == "active")
+                .order_by(MoieOnboardingProfile.updated_at.desc())
+                .first()
+            )
+            if not profile:
+                profile = q.order_by(MoieOnboardingProfile.updated_at.desc()).first()
         if not profile or profile.status != "active":
             return {
                 "scope": "career",
@@ -181,8 +191,12 @@ def get_dashboard(
                 {"date": e.due_date.isoformat(), "types": ["course_due"], "label": e.catalog_item.title if e.catalog_item else "iTransform"}
             )
     if profile and profile.next_feedback_due_date:
+        due_iso = profile.next_feedback_due_date.isoformat()
         calendar_events.append(
-            {"date": profile.next_feedback_due_date.isoformat(), "types": ["milestone"], "label": "15-Day Growth Pulse"}
+            {"date": due_iso, "types": ["audit_report"], "label": "15-Day AI Audit Report Auto-Generates"}
+        )
+        calendar_events.append(
+            {"date": due_iso, "types": ["feedback"], "label": "15-Day Lead Feedback (After Audit Report)"}
         )
 
     return {
@@ -312,14 +326,37 @@ def get_lead_career_dashboard(
                 "project_id": str(p.coe_project_id),
             }
         )
+    audit_reports = (
+        db.query(MoieAuditReport)
+        .filter(MoieAuditReport.coe_project_id.in_(managed_ids))
+        .order_by(MoieAuditReport.cycle_number.desc())
+        .all()
+        if managed_ids
+        else []
+    )
+    latest_audit_by_key: Dict[tuple, MoieAuditReport] = {}
+    for ar in audit_reports:
+        k = (ar.user_id, ar.coe_project_id)
+        if k not in latest_audit_by_key:
+            latest_audit_by_key[k] = ar
+
     for p in feedback_due:
         u = coe_hub_client.get_user_profile(p.tester_id)
+        submitted_cnt = sum(1 for c in (p.feedback_cycles or []) if c.status == "submitted")
+        next_cycle_num = submitted_cnt + 1
+        latest_ar = latest_audit_by_key.get((p.tester_id, p.coe_project_id))
+        has_audit = bool(latest_ar and latest_ar.cycle_number >= next_cycle_num)
         pending_actions.append(
             {
                 "id": f"fb-{p.id}",
                 "type": "feedback_15d",
-                "title": f"Submit 15-day pulse check-in for {u['name']}",
+                "title": (
+                    f"Review Cycle #{latest_ar.cycle_number} 15-day audit & submit feedback for {u['name']}"
+                    if has_audit
+                    else f"Generate 15-day audit report first, then submit feedback for {u['name']}"
+                ),
                 "status": "due",
+                "audit_report_ready": has_audit,
                 "tester_id": str(p.tester_id),
                 "project_id": str(p.coe_project_id),
             }
@@ -393,12 +430,28 @@ def get_lead_career_dashboard(
             {"date": (today + timedelta(days=2)).isoformat(), "label": "Weekly Status Report (WSR) Cutoff", "type": "wsr"},
             *[
                 {
-                    "date": p.next_feedback_due_date.isoformat(),
-                    "label": f"15-Day Pulse: {coe_hub_client.get_user_profile(p.tester_id)['name']}",
-                    "type": "feedback",
+                    "date": ar.period_end.isoformat(),
+                    "label": f"15-Day Audit Ready (Cycle #{ar.cycle_number}): {coe_hub_client.get_user_profile(ar.user_id)['name']} — Review before feedback",
+                    "type": "audit_report",
                 }
+                for ar in audit_reports[:10]
+            ],
+            *[
+                item
                 for p in profiles
                 if p.next_feedback_due_date
+                for item in (
+                    {
+                        "date": p.next_feedback_due_date.isoformat(),
+                        "label": f"15-Day Audit Report: {coe_hub_client.get_user_profile(p.tester_id)['name']} (Step 1)",
+                        "type": "audit_report",
+                    },
+                    {
+                        "date": p.next_feedback_due_date.isoformat(),
+                        "label": f"15-Day Lead Feedback (After Audit): {coe_hub_client.get_user_profile(p.tester_id)['name']} (Step 2)",
+                        "type": "feedback",
+                    },
+                )
             ],
         ],
     }

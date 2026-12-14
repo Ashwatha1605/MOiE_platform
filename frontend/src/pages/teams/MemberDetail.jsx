@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Circle,
   ClipboardList,
+  FileText,
   MessageSquare,
   Pencil,
   ShieldCheck,
@@ -27,6 +28,7 @@ import {
   YAxis,
 } from "recharts";
 import MentoringChat from "../MentoringChat";
+import AuditReportView from "../../components/AuditReportView";
 import ITransformCourseCard from "../../components/ITransformCourseCard";
 import { Avatar } from "../../ui/Rank";
 import { Bar as MeterBar, Ring, SegMeter } from "../../ui/Meters";
@@ -108,6 +110,9 @@ export default function MemberDetail({ teammate: t, tab, setTab, progress, onBac
         <button type="button" role="tab" aria-selected={tab === "progress"} className={`tab ${tab === "progress" ? "active" : ""}`} onClick={() => setTab("progress")}>
           <TrendingUp size={13} /> Progress
         </button>
+        <button type="button" role="tab" aria-selected={tab === "audit"} className={`tab ${tab === "audit" ? "active" : ""}`} onClick={() => setTab("audit")}>
+          <FileText size={13} /> 15-Day Audit
+        </button>
         <button type="button" role="tab" aria-selected={tab === "ask"} className={`tab ${tab === "ask" ? "active" : ""}`} onClick={() => setTab("ask")}>
           <MessageSquare size={13} /> Ask MOiE
         </button>
@@ -115,6 +120,8 @@ export default function MemberDetail({ teammate: t, tab, setTab, progress, onBac
 
       {tab === "ask" ? (
         <MentoringChat scope="lead_team_query" subjectUserId={t.tester_id} subjectName={t.name} coeProjectId={t.project_id} compact />
+      ) : tab === "audit" ? (
+        <AuditReportView testerId={t.tester_id} testerName={t.name} projectId={t.project_id} onOpenPulse={onPulse} />
       ) : !progress ? (
         <Loading label="Loading career progress digest" />
       ) : (

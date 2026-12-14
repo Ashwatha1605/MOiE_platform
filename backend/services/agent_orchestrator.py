@@ -53,7 +53,15 @@ def _build_career_context(
     q = db.query(MoieOnboardingProfile).filter(MoieOnboardingProfile.tester_id == user.id)
     if coe_project_id:
         q = q.filter(MoieOnboardingProfile.coe_project_id == coe_project_id)
-    profile = q.order_by(MoieOnboardingProfile.updated_at.desc()).first()
+        profile = q.order_by(MoieOnboardingProfile.updated_at.desc()).first()
+    else:
+        profile = (
+            q.filter(MoieOnboardingProfile.status == "active")
+            .order_by(MoieOnboardingProfile.updated_at.desc())
+            .first()
+        )
+        if not profile:
+            profile = q.order_by(MoieOnboardingProfile.updated_at.desc()).first()
 
     coe_ctx = coe_hub_client.get_user_context(
         user.id, days=14, project_id=profile.coe_project_id if profile else coe_project_id

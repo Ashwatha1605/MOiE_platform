@@ -17,7 +17,7 @@ import { daysUntil, shortDate } from "../lib/gamification";
 export default function LeadTeamsWorkspace({
   userId,
   section = "overview",
-  onNavigate = () => {},
+  onNavigate = () => { },
   initialOnboardTesterId,
   initialFeedbackTesterId,
   onClearInitialTargets,
@@ -522,12 +522,8 @@ export default function LeadTeamsWorkspace({
             <Panel tone="emerald">
               <PanelHead
                 eyebrow="Crew"
-                title="Roster"
-                tools={
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate("members")}>
-                    All members
-                  </button>
-                }
+                title={banner.onboarded > 0 ? `Onboarded roster (${banner.onboarded})` : "Roster"}
+                tools={<button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate("members")}>All members ({teammates.length})</button>}
               />
               {teammates.length === 0 ? (
                 <Empty icon={Users} title="No teammates yet" tone="emerald">
@@ -535,15 +531,14 @@ export default function LeadTeamsWorkspace({
                 </Empty>
               ) : (
                 <div className="crew-grid is-compact">
-                  {teammates.slice(0, 6).map((t) => (
-                    <CrewCard
-                      key={crewKey(t)}
-                      t={t}
-                      onOnboard={() => startOnboard(t)}
-                      onOpen={() => openFolder(t, "progress")}
-                      onAsk={() => openFolder(t, "ask")}
-                    />
-                  ))}
+                  {(teammates.some((t) => t.onboarding_status === "active")
+                    ? teammates.filter((t) => t.onboarding_status === "active")
+                    : teammates
+                  )
+                    .slice(0, 6)
+                    .map((t) => (
+                      <CrewCard key={crewKey(t)} t={t} onOnboard={() => startOnboard(t)} onOpen={() => openFolder(t, "progress")} onAsk={() => openFolder(t, "ask")} />
+                    ))}
                 </div>
               )}
             </Panel>
@@ -564,7 +559,11 @@ export default function LeadTeamsWorkspace({
               ) : (
                 <ul className="roster-list">
                   {attention.map((t) => (
-                    <li key={crewKey(t)}>
+                    <li
+                      key={crewKey(t)}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => (t.onboarding_status === "active" ? openFolder(t, "progress") : startOnboard(t))}
+                    >
                       <Avatar name={t.name} size={34} tone={badgeTone(t.status_badge)} presence={t.presence_status} />
                       <span className="grow">
                         <b>{t.name}</b>

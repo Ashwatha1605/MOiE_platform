@@ -150,9 +150,9 @@ export default function LeadCareerDashboard({ user, section = "overview", onNavi
       tone="violet"
       eyebrow="Timeline"
       title="Lead calendar"
-      subtitle="Standups, WSR dates & 15-day evaluation milestones"
+      subtitle="Standups, WSR dates, 15-day audit reports & post-audit feedback"
       events={calendar}
-      legendKeys={["standup", "wsr", "feedback"]}
+      legendKeys={["standup", "wsr", "audit_report", "feedback"]}
     />
   );
 

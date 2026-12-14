@@ -11,6 +11,7 @@ from backend.models.growth import (
     MoiePersonalTask,
     MoieSkillTrack,
     MoieWeeklyDigest,
+    MoieAuditReport,
 )
 from backend.models.itransform import (
     MoieITransformCatalog,
@@ -27,6 +28,7 @@ __all__ = [
     "MoiePersonalTask",
     "MoieSkillTrack",
     "MoieWeeklyDigest",
+    "MoieAuditReport",
     "MoieITransformCatalog",
     "MoieITransformEnrollment",
 ]

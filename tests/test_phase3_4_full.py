@@ -410,5 +410,95 @@ def test_personal_coach_skincare_and_gaming_full_blueprints(client):
     assert "Products" in task_categories or "Gear Setup" in task_categories
 
 
+def test_15day_audit_report_generation_deltas_and_privacy_wall(client, test_db):
+    ash_h = _hdr(MOCK_TESTER_ASH_ID, "tester")
+    lead_h = _hdr(MOCK_LEAD_BADARI_ID, "project_lead")
+
+    onb = _onboard_ash(client)
+
+    # Plant strictly PRIVATE personal chat + personal goal (MUST NEVER appear in Lead's audit report!)
+    client.post("/api/personal/goals", headers=ash_h, json={"title": "Secret Guitar Marathon Plan"})
+    p_tid = client.post("/api/chat/threads", headers=ash_h, json={"scope": "personal"}).json()["id"]
+    client.post(
+        f"/api/chat/threads/{p_tid}/messages",
+        headers=ash_h,
+        json={"content": "Private secret ukulele skincare diary entry"},
+    )
+
+    # 1. Automated 15-day scheduler generates Cycle #1 Audit Report when due
+    profile = (
+        test_db.query(MoieOnboardingProfile)
+        .filter(MoieOnboardingProfile.tester_id == MOCK_TESTER_ASH_ID)
+        .first()
+    )
+    profile.next_feedback_due_date = date.today()
+    test_db.commit()
+
+    fb_res = run_15day_feedback_check(test_db, as_of=date.today())
+    assert fb_res["audits_generated"] == 1
+
+    # 2. Lead fetches list -> Cycle #1 baseline exists; Tester is forbidden (403); scope=personal is forbidden (403)
+    assert client.get(f"/api/teams/{MOCK_TESTER_ASH_ID}/audit-reports", headers=ash_h).status_code == 403
+    assert client.get(f"/api/teams/{MOCK_TESTER_ASH_ID}/audit-reports?scope=personal", headers=lead_h).status_code == 403
+
+    lst = client.get(f"/api/teams/{MOCK_TESTER_ASH_ID}/audit-reports", headers=lead_h)
+    assert lst.status_code == 200
+    body1 = lst.json()
+    assert len(body1["reports"]) == 1
+    c1 = body1["latest"]
+    assert c1["cycle_number"] == 1
+    assert c1["comparison"]["has_previous"] is False
+    # Privacy check on Cycle #1 JSON & Markdown
+    raw_c1 = (c1["markdown"] + str(c1["report"])).lower()
+    assert "guitar" not in raw_c1
+    assert "ukulele" not in raw_c1
+
+    # 3. Simulate 15 days of progress + a regression before Cycle #2:
+    #    - Ash engages in Career Chat (IMPROVES career_chat_sessions & career_user_messages)
+    #    - Ash finishes an iTransform course (IMPROVES itransform_avg_pct)
+    #    - Lead lowers domain_knowledge_pct from 70 -> 55 in 15-day feedback (DECREASES domain_knowledge_pct)
+    c_tid = client.post("/api/chat/threads", headers=ash_h, json={"scope": "career"}).json()["id"]
+    client.post(
+        f"/api/chat/threads/{c_tid}/messages",
+        headers=ash_h,
+        json={"content": "How can I improve Playwright API automation fixtures for our workflow?"},
+    )
+    enr_id = onb["initialization"]["recommended_courses"][0]["enrollment_id"]
+    client.post(f"/api/itransform/enrollments/{enr_id}/verify", headers=lead_h)
+    profile.domain_knowledge_pct = 55
+    test_db.commit()
+
+    # 4. Generate Cycle #2 -> verifies automatic Improved (↑) AND Decreased (↓) comparison vs Cycle #1
+    c2_resp = client.post(
+        f"/api/teams/{MOCK_TESTER_ASH_ID}/audit-reports/generate",
+        headers=lead_h,
+        json={"force_new_cycle": True},
+    )
+    assert c2_resp.status_code == 201
+    c2 = c2_resp.json()
+    assert c2["cycle_number"] == 2
+    assert c2["comparison"]["has_previous"] is True
+    assert c2["comparison"]["previous_cycle_number"] == 1
+    assert len(c2["comparison"]["improved"]) >= 2
+    assert any(x["key"] == "domain_knowledge_pct" for x in c2["comparison"]["decreased"])
+
+    # 5. Printable white-paper HTML document renders all Sections A-J + Improved/Decreased and leaks ZERO personal info
+    doc_resp = client.get(
+        f"/api/teams/{MOCK_TESTER_ASH_ID}/audit-reports/{c2['id']}/document",
+        headers=lead_h,
+    )
+    assert doc_resp.status_code == 200
+    assert "text/html" in doc_resp.headers["content-type"]
+    html_text = doc_resp.text
+    assert "SECTION A" in html_text
+    assert "SECTION J" in html_text
+    assert "MANAGER ATTENTION REQUIRED" in html_text
+    assert "What Improved" in html_text
+    assert "What Decreased" in html_text
+    assert "guitar" not in html_text.lower()
+    assert "ukulele" not in html_text.lower()
+
+
+
 
 

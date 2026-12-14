@@ -108,6 +108,23 @@ export const api = {
   getTeamsOverview: () => request("/teams/overview"),
   getTeammateProgress: (testerId, projectId) =>
     request(`/teams/${testerId}/progress${projectId ? `?coe_project_id=${projectId}` : ""}`),
+  listTeammateAuditReports: (testerId, projectId) =>
+    request(`/teams/${testerId}/audit-reports${projectId ? `?coe_project_id=${projectId}` : ""}`),
+  generateTeammateAuditReport: (testerId, projectId, forceNewCycle = false) =>
+    request(`/teams/${testerId}/audit-reports/generate${projectId ? `?coe_project_id=${projectId}` : ""}`, {
+      method: "POST",
+      body: JSON.stringify({ force_new_cycle: forceNewCycle }),
+    }),
+  getTeammateAuditReport: (testerId, reportId) =>
+    request(`/teams/${testerId}/audit-reports/${reportId}`),
+  fetchTeammateAuditDocumentHtml: async (testerId, reportId) => {
+    const token = getStoredToken();
+    const res = await fetch(`${API_BASE}/teams/${testerId}/audit-reports/${reportId}/document`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`Could not load printable audit document (${res.status})`);
+    return res.text();
+  },
   getOnboardingProfile: (testerId, projectId) =>
     request(`/onboarding/profile/${testerId}${projectId ? `?coe_project_id=${projectId}` : ""}`),
   submitOnboardingProfile: (testerId, payload) =>

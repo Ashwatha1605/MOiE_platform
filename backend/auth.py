@@ -241,7 +241,15 @@ class PrivacyPolicyGuard:
         )
         if coe_project_id:
             query = query.filter(MoieOnboardingProfile.coe_project_id == coe_project_id)
-        profile = query.order_by(MoieOnboardingProfile.updated_at.desc()).first()
+            profile = query.order_by(MoieOnboardingProfile.updated_at.desc()).first()
+        else:
+            profile = (
+                query.filter(MoieOnboardingProfile.status == "active")
+                .order_by(MoieOnboardingProfile.updated_at.desc())
+                .first()
+            )
+            if not profile:
+                profile = query.order_by(MoieOnboardingProfile.updated_at.desc()).first()
         if not profile or profile.status != "active":
             raise HTTPException(
                 status_code=status.HTTP_423_LOCKED,

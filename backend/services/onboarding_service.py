@@ -189,6 +189,7 @@ def sync_roster_from_coe_hub(
     db: Session,
     roster_override: Optional[Dict[str, Any]] = None,
     bearer_token: Optional[str] = None,
+    allow_archive: bool = True,
 ) -> Dict[str, Any]:
     """Sync active projects & teammates from COE Hub into `moie_project_sync` and `moie_onboarding_profiles`."""
     roster = (
@@ -298,20 +299,22 @@ def sync_roster_from_coe_hub(
                 profile.status = "pending_onboarding"
                 profile.updated_at = now
 
-        # Archive testers removed from project (or closed project)
-        existing_profiles = (
-            db.query(MoieOnboardingProfile)
-            .filter(MoieOnboardingProfile.coe_project_id == coe_project_id)
-            .all()
-        )
-        for existing in existing_profiles:
-            if proj.get("status") == "closed" or (
-                active_tester_ids and existing.tester_id not in active_tester_ids
-            ):
-                if existing.status != "archived":
-                    existing.status = "archived"
-                    existing.updated_at = now
-                    archived_profiles += 1
+        # Archive testers removed from project (or closed project) — only when syncing with
+        # full Lead/Admin/Service visibility, never from a partial Tester-scoped token.
+        if allow_archive:
+            existing_profiles = (
+                db.query(MoieOnboardingProfile)
+                .filter(MoieOnboardingProfile.coe_project_id == coe_project_id)
+                .all()
+            )
+            for existing in existing_profiles:
+                if proj.get("status") == "closed" or (
+                    active_tester_ids and existing.tester_id not in active_tester_ids
+                ):
+                    if existing.status != "archived":
+                        existing.status = "archived"
+                        existing.updated_at = now
+                        archived_profiles += 1
 
     db.commit()
     return {

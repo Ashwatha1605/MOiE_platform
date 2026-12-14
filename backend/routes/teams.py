@@ -2,18 +2,27 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from backend.auth import AuthenticatedUser, PrivacyPolicyGuard, require_lead_user
 from backend.database import get_db
-from backend.models.growth import MoieGoal, MoieSkillTrack, MoieWeeklyDigest
+from backend.models.growth import MoieAuditReport, MoieGoal, MoieSkillTrack, MoieWeeklyDigest
 from backend.models.itransform import MoieITransformEnrollment
 from backend.models.onboarding import MoieOnboardingProfile, MoieProjectSync
+from backend.services.audit_report_service import (
+    generate_15day_audit_report,
+    render_audit_report_html,
+    serialize_audit_report_full,
+    serialize_audit_report_summary,
+)
 from backend.services.coe_hub_client import coe_hub_client
 from backend.services.itransform_adapter import get_itransform_adapter
 from backend.services.onboarding_service import serialize_onboarding_profile
@@ -61,14 +70,55 @@ def get_teams_overview(
     blockers_total = 0
     tasks_done_total = 0
 
+    # Batch-load all career skill tracks for managed projects in ONE SQL query (avoid N+1)
+    all_career_tracks = (
+        db.query(MoieSkillTrack)
+        .filter(
+            MoieSkillTrack.coe_project_id.in_(managed_project_ids),
+            MoieSkillTrack.scope == "career",
+        )
+        .all()
+        if managed_project_ids
+        else []
+    )
+    tracks_by_key: Dict[tuple, List[MoieSkillTrack]] = {}
+    for tr in all_career_tracks:
+        tracks_by_key.setdefault((tr.user_id, tr.coe_project_id), []).append(tr)
+
+    # Fetch all teammate COE Hub contexts + Lead team operational metrics in parallel!
+    coe_ctx_by_profile: Dict[UUID, Dict[str, Any]] = {}
+    lead_ctx: Dict[str, Any] = {}
+    with ThreadPoolExecutor(max_workers=min(10, max(2, len(profiles) + 1))) as pool:
+        lead_fut = pool.submit(
+            coe_hub_client.get_lead_team_context,
+            current_user.id,
+            7,
+            current_user.raw_token,
+        )
+        prof_futs = {
+            prof.id: pool.submit(
+                coe_hub_client.get_user_context,
+                prof.tester_id,
+                7,
+                prof.coe_project_id,
+                current_user.raw_token,
+                True,  # lite=True skips per-tester evaluations/matrix/runs not needed on overview cards
+            )
+            for prof in profiles
+        }
+        for pid_key, fut in prof_futs.items():
+            try:
+                coe_ctx_by_profile[pid_key] = fut.result()
+            except Exception:
+                coe_ctx_by_profile[pid_key] = {}
+        try:
+            lead_ctx = lead_fut.result()
+        except Exception:
+            lead_ctx = {}
+
     for prof in profiles:
         proj = project_map.get(prof.coe_project_id)
-        coe_ctx = coe_hub_client.get_user_context(
-            prof.tester_id,
-            days=7,
-            project_id=prof.coe_project_id,
-            bearer_token=current_user.raw_token,
-        )
+        coe_ctx = coe_ctx_by_profile.get(prof.id) or {}
         user_info = coe_ctx.get("user", {})
         tasks_summary = coe_ctx.get("tasks", {}).get("summary", {})
         blockers_count = coe_ctx.get("checkpoints", {}).get("blockers_reported", 0)
@@ -96,16 +146,7 @@ def get_teams_overview(
         else:
             badge = "On Track"
 
-        # Strictly career-only ORM query
-        career_tracks = (
-            db.query(MoieSkillTrack)
-            .filter(
-                MoieSkillTrack.user_id == prof.tester_id,
-                MoieSkillTrack.coe_project_id == prof.coe_project_id,
-                MoieSkillTrack.scope == "career",
-            )
-            .all()
-        )
+        career_tracks = tracks_by_key.get((prof.tester_id, prof.coe_project_id), [])
         avg_track_pct = (
             int(round(sum(t.progress_pct for t in career_tracks) / len(career_tracks)))
             if career_tracks
@@ -140,9 +181,23 @@ def get_teams_overview(
             }
         )
 
-    lead_ctx = coe_hub_client.get_lead_team_context(
-        current_user.id, days=7, bearer_token=current_user.raw_token
+    # Deterministic ordering: show onboarded teammates first (15-Day Due -> Blocked -> On Track),
+    # followed by Pending Onboarding — avoids PostgreSQL heap-update order pushing newly onboarded
+    # teammates to the bottom of Overview's Roster slice.
+    badge_rank = {
+        "15-Day Feedback Due": 0,
+        "Blocked": 1,
+        "On Track": 2,
+        "Pending Onboarding": 3,
+    }
+    teammates.sort(
+        key=lambda t: (
+            0 if t["onboarding_status"] == "active" else 1,
+            badge_rank.get(t["status_badge"], 9),
+            (t["name"] or "").lower(),
+        )
     )
+
     return {
         "scope": "career",
         "privacy_notice": "Teams view shows career telemetry, onboarding progress, and structured career digests only. Personal spaces are strictly isolated.",
@@ -298,3 +353,107 @@ def get_teammate_career_progress(
             for c in profile.feedback_cycles
         ],
     }
+
+
+# ── 15-Day AI Mentoring Progress & Interaction Audit Reports (Career-Only) ──
+
+class GenerateAuditRequest(BaseModel):
+    force_new_cycle: bool = False
+
+
+@router.get("/teams/{teammate_id}/audit-reports")
+def list_teammate_audit_reports(
+    teammate_id: UUID,
+    scope: Optional[str] = Query(default="career"),
+    coe_project_id: Optional[UUID] = Query(default=None),
+    current_user: AuthenticatedUser = Depends(require_lead_user),
+    db: Session = Depends(get_db),
+):
+    """List all 15-day career audit reports for a managed teammate (newest first)."""
+    PrivacyPolicyGuard.forbid_personal_scope_on_team_route(scope)
+    profile = PrivacyPolicyGuard.require_teammate_career_access(
+        db, current_user, teammate_id, coe_project_id=coe_project_id
+    )
+    reports = (
+        db.query(MoieAuditReport)
+        .filter(
+            MoieAuditReport.user_id == teammate_id,
+            MoieAuditReport.coe_project_id == profile.coe_project_id,
+        )
+        .order_by(MoieAuditReport.cycle_number.desc())
+        .all()
+    )
+    return {
+        "scope": "career",
+        "teammate_id": str(teammate_id),
+        "coe_project_id": str(profile.coe_project_id),
+        "reports": [serialize_audit_report_summary(r) for r in reports],
+        "latest": serialize_audit_report_full(reports[0]) if reports else None,
+    }
+
+
+@router.post("/teams/{teammate_id}/audit-reports/generate", status_code=201)
+def generate_teammate_audit_report(
+    teammate_id: UUID,
+    body: Optional[GenerateAuditRequest] = None,
+    scope: Optional[str] = Query(default="career"),
+    coe_project_id: Optional[UUID] = Query(default=None),
+    current_user: AuthenticatedUser = Depends(require_lead_user),
+    db: Session = Depends(get_db),
+):
+    """Generate (or refresh) the 15-Day AI Mentoring Audit Report for a teammate (Career-only)."""
+    PrivacyPolicyGuard.forbid_personal_scope_on_team_route(scope)
+    profile = PrivacyPolicyGuard.require_teammate_career_access(
+        db, current_user, teammate_id, coe_project_id=coe_project_id
+    )
+    report = generate_15day_audit_report(
+        db,
+        profile,
+        generated_by="lead_manual",
+        bearer_token=current_user.raw_token,
+        force_new_cycle=bool(body and body.force_new_cycle),
+        use_llm=True,
+    )
+    return serialize_audit_report_full(report)
+
+
+@router.get("/teams/{teammate_id}/audit-reports/{report_id}")
+def get_teammate_audit_report(
+    teammate_id: UUID,
+    report_id: UUID,
+    scope: Optional[str] = Query(default="career"),
+    current_user: AuthenticatedUser = Depends(require_lead_user),
+    db: Session = Depends(get_db),
+):
+    """Return full structured JSON + Markdown for a specific 15-day audit report."""
+    PrivacyPolicyGuard.forbid_personal_scope_on_team_route(scope)
+    PrivacyPolicyGuard.require_teammate_career_access(db, current_user, teammate_id)
+    report = (
+        db.query(MoieAuditReport)
+        .filter(MoieAuditReport.id == report_id, MoieAuditReport.user_id == teammate_id)
+        .first()
+    )
+    if not report:
+        raise HTTPException(status_code=404, detail="Audit report not found")
+    return serialize_audit_report_full(report)
+
+
+@router.get("/teams/{teammate_id}/audit-reports/{report_id}/document", response_class=HTMLResponse)
+def download_teammate_audit_document(
+    teammate_id: UUID,
+    report_id: UUID,
+    scope: Optional[str] = Query(default="career"),
+    current_user: AuthenticatedUser = Depends(require_lead_user),
+    db: Session = Depends(get_db),
+):
+    """Return a clean, printable white-paper HTML document (Save as PDF ready) for the Lead."""
+    PrivacyPolicyGuard.forbid_personal_scope_on_team_route(scope)
+    PrivacyPolicyGuard.require_teammate_career_access(db, current_user, teammate_id)
+    report = (
+        db.query(MoieAuditReport)
+        .filter(MoieAuditReport.id == report_id, MoieAuditReport.user_id == teammate_id)
+        .first()
+    )
+    if not report:
+        raise HTTPException(status_code=404, detail="Audit report not found")
+    return HTMLResponse(content=render_audit_report_html(report))

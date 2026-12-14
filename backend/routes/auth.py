@@ -37,8 +37,13 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
 
     # Ensure roster is synced on login so Lead Teams & Tester Gate state are up to date immediately
     try:
+        from backend.auth import LEAD_ROLES
         from backend.services.onboarding_service import sync_roster_from_coe_hub
-        sync_roster_from_coe_hub(db, bearer_token=result.get("access_token"))
+        sync_roster_from_coe_hub(
+            db,
+            bearer_token=result.get("access_token"),
+            allow_archive=(result.get("role") in LEAD_ROLES),
+        )
     except Exception:
         pass
 

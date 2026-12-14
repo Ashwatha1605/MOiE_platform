@@ -10,7 +10,9 @@ from sqlalchemy.orm import Session
 
 from backend.auth import AuthenticatedUser, PrivacyPolicyGuard, get_current_user, require_lead_user
 from backend.database import get_db
+from backend.models.growth import MoieAuditReport
 from backend.models.onboarding import MoieOnboardingProfile, MoieProjectSync
+from backend.services.audit_report_service import serialize_audit_report_summary
 from backend.services.coe_hub_client import coe_hub_client
 from backend.services.onboarding_service import (
     Feedback15DaySubmission,
@@ -163,6 +165,28 @@ def save_teammate_onboarding_profile(
     return submit_onboarding_profile(db, profile, current_user, payload)
 
 
+def _audit_gate_status(db: Session, profile: MoieOnboardingProfile):
+    """Determine the active 15-day cycle number and whether its 15-Day Audit Report exists."""
+    pending = [c for c in (profile.feedback_cycles or []) if c.status in ("pending", "overdue")]
+    submitted = [c for c in (profile.feedback_cycles or []) if c.status == "submitted"]
+    if pending:
+        current_cycle = min(c.cycle_number for c in pending)
+    else:
+        current_cycle = (max(c.cycle_number for c in submitted) + 1) if submitted else 1
+
+    latest_report = (
+        db.query(MoieAuditReport)
+        .filter(
+            MoieAuditReport.user_id == profile.tester_id,
+            MoieAuditReport.coe_project_id == profile.coe_project_id,
+        )
+        .order_by(MoieAuditReport.cycle_number.desc())
+        .first()
+    )
+    audit_ready = bool(latest_report and latest_report.cycle_number >= current_cycle)
+    return current_cycle, audit_ready, latest_report
+
+
 @router.get("/onboarding/profile/{tester_id}/feedback")
 def get_15day_feedback_prefill(
     tester_id: UUID,
@@ -170,15 +194,19 @@ def get_15day_feedback_prefill(
     current_user: AuthenticatedUser = Depends(require_lead_user),
     db: Session = Depends(get_db),
 ):
-    """Return pre-filled prior scores and cycle history for the 2-minute 15-day delta check-in."""
+    """Return pre-filled prior scores, 15-day audit readiness gate, and cycle history."""
     profile = PrivacyPolicyGuard.require_teammate_career_access(
         db, current_user, tester_id, coe_project_id=coe_project_id
     )
     if profile.status != "active":
         raise HTTPException(status_code=400, detail="Complete baseline onboarding before submitting 15-day feedback.")
+    current_cycle, audit_ready, latest_report = _audit_gate_status(db, profile)
     return {
         "profile_id": str(profile.id),
         "tester_id": str(profile.tester_id),
+        "current_cycle_number": current_cycle,
+        "audit_report_ready": audit_ready,
+        "latest_audit_report": serialize_audit_report_summary(latest_report) if latest_report else None,
         "previous_scores": snapshot_profile_scores(profile),
         "growth_focus_tags": profile.growth_focus_tags or [],
         "next_feedback_due_date": (
@@ -207,10 +235,16 @@ def post_15day_feedback(
     current_user: AuthenticatedUser = Depends(require_lead_user),
     db: Session = Depends(get_db),
 ):
-    """Submit a 15-day delta check-in and recalibrate the tester's Career Mentor."""
+    """Submit a 15-day delta check-in (ONLY allowed after the 15-Day Audit Report for this cycle exists)."""
     profile = PrivacyPolicyGuard.require_teammate_career_access(
         db, current_user, tester_id, coe_project_id=coe_project_id
     )
     if profile.status != "active":
         raise HTTPException(status_code=400, detail="Teammate must be onboarded before 15-day feedback.")
+    current_cycle, audit_ready, _ = _audit_gate_status(db, profile)
+    if not audit_ready:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Generate and review the 15-Day AI Mentoring Audit Report for Cycle #{current_cycle} before submitting 15-day feedback.",
+        )
     return submit_15day_feedback(db, profile, current_user, payload)
