@@ -34,15 +34,28 @@ def init_db() -> None:
     from backend import models  # noqa: F401
     Base.metadata.create_all(bind=engine)
 
-    # Safe additive migration for existing moie_threads tables (branching support)
+    # Safe additive migrations for existing tables
     try:
         insp = inspect(engine)
-        if "moie_threads" in insp.get_table_names():
-            cols = {c["name"] for c in insp.get_columns("moie_threads")}
-            with engine.begin() as conn:
+        tables = set(insp.get_table_names())
+        is_pg = engine.dialect.name == "postgresql"
+        json_col_type = "JSONB" if is_pg else "JSON"
+        with engine.begin() as conn:
+            if "moie_threads" in tables:
+                cols = {c["name"] for c in insp.get_columns("moie_threads")}
                 if "parent_thread_id" not in cols:
                     conn.execute(text("ALTER TABLE moie_threads ADD COLUMN parent_thread_id UUID REFERENCES moie_threads(id) ON DELETE SET NULL"))
                 if "branched_from_message_id" not in cols:
                     conn.execute(text("ALTER TABLE moie_threads ADD COLUMN branched_from_message_id UUID"))
+            if "moie_project_sync" in tables:
+                cols = {c["name"] for c in insp.get_columns("moie_project_sync")}
+                if "manager_id" not in cols:
+                    conn.execute(text("ALTER TABLE moie_project_sync ADD COLUMN manager_id UUID"))
+                if "secondary_manager_ids" not in cols:
+                    conn.execute(text(f"ALTER TABLE moie_project_sync ADD COLUMN secondary_manager_ids {json_col_type} NOT NULL DEFAULT '[]'"))
+            if "moie_onboarding_profiles" in tables:
+                cols = {c["name"] for c in insp.get_columns("moie_onboarding_profiles")}
+                if "subject_role" not in cols:
+                    conn.execute(text("ALTER TABLE moie_onboarding_profiles ADD COLUMN subject_role VARCHAR(30) NOT NULL DEFAULT 'tester'"))
     except Exception:
         pass

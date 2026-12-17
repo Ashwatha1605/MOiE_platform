@@ -37,6 +37,8 @@ class MoieProjectSync(Base):
     code = Column(String(30), nullable=False)
     primary_lead_id = Column(Uuid(as_uuid=True), nullable=True)
     secondary_lead_ids = Column(JSONBType, nullable=False, default=list)
+    manager_id = Column(Uuid(as_uuid=True), nullable=True, index=True)
+    secondary_manager_ids = Column(JSONBType, nullable=False, default=list)
     project_skills = Column(JSONBType, nullable=False, default=list)
     timezone = Column(String(50), nullable=False, default="Asia/Kolkata")
     status = Column(String(20), nullable=False, default="active")
@@ -55,6 +57,8 @@ class MoieOnboardingProfile(Base):
     tester_id = Column(Uuid(as_uuid=True), nullable=False, index=True)
     coe_project_id = Column(Uuid(as_uuid=True), nullable=False, index=True)
     onboarded_by_lead_id = Column(Uuid(as_uuid=True), nullable=True)
+    # tester (onboarded by Project Lead) | project_lead (onboarded by Manager)
+    subject_role = Column(String(30), nullable=False, default="tester", index=True)
     # pending_onboarding | active | archived
     status = Column(String(30), nullable=False, default="pending_onboarding")
 

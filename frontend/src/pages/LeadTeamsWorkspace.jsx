@@ -16,6 +16,7 @@ import { daysUntil, shortDate } from "../lib/gamification";
 
 export default function LeadTeamsWorkspace({
   userId,
+  user = null,
   section = "overview",
   onNavigate = () => { },
   initialOnboardTesterId,
@@ -117,6 +118,9 @@ export default function LeadTeamsWorkspace({
   if (loading && !data) return <SkeletonPage />;
 
   const teammates = data?.teammates || [];
+  const isManagerView = Boolean(user?.is_manager || data?.managing_role === "project_lead");
+  const subjectPlural = isManagerView ? "project leads" : "teammates";
+  const subjectSingular = isManagerView ? "project lead" : "teammate";
   const banner = data?.onboarding_banner || { onboarded: 0, total: 0, pending: 0, feedback_due: 0 };
   const bannerPct = banner.total > 0 ? Math.round((banner.onboarded / banner.total) * 100) : 0;
   const kpis = data?.team_kpis || {};
@@ -211,16 +215,22 @@ export default function LeadTeamsWorkspace({
         <div className="stack-lg">
           <PageHead
             tone="emerald"
-            eyebrow="Teams · Members"
-            title="Your crew"
-            sub="One profile per teammate — open it for progress and trends, or ask MOiE a scoped question."
+            eyebrow={isManagerView ? "Manager · Project Leads" : "Teams · Members"}
+            title={isManagerView ? "Your project leads" : "Your crew"}
+            sub={
+              isManagerView
+                ? "One profile per project lead — onboard them to unlock their Career space, track progress, or ask MOiE a scoped question."
+                : "One profile per teammate — open it for progress and trends, or ask MOiE a scoped question."
+            }
             actions={actions}
           />
           {feedback}
           {teammates.length === 0 ? (
             <Panel tone="emerald">
-              <Empty icon={Users} title="No teammates yet" tone="emerald">
-                Sync the COE Hub roster to bring your team in.
+              <Empty icon={Users} title={isManagerView ? "No project leads assigned yet" : "No teammates yet"} tone="emerald">
+                {isManagerView
+                  ? "Sync the COE Hub roster once your Manager role is assigned on COE Hub projects (or assign a project manager) to bring your leads in."
+                  : "Sync the COE Hub roster to bring your team in."}
               </Empty>
             </Panel>
           ) : (
@@ -352,9 +362,13 @@ export default function LeadTeamsWorkspace({
         <div className="stack-lg">
           <PageHead
             tone="amber"
-            eyebrow="Teams · Onboarding"
-            title="Onboarding pipeline"
-            sub="Calibrate each teammate's baseline to unlock their career agent, growth tracks and courses."
+            eyebrow={isManagerView ? "Manager · Lead Onboarding" : "Teams · Onboarding"}
+            title={isManagerView ? "Lead onboarding pipeline" : "Onboarding pipeline"}
+            sub={
+              isManagerView
+                ? "Calibrate each project lead's baseline to unlock their Career space, growth tracks and 15-day audits. Leads retain full access to manage their testers while pending."
+                : "Calibrate each teammate's baseline to unlock their career agent, growth tracks and courses."
+            }
             actions={actions}
           />
           {feedback}
@@ -488,7 +502,11 @@ export default function LeadTeamsWorkspace({
           span: 12,
           render: () => (
             <Panel hero tone="emerald">
-              <PanelHead eyebrow="Crew onboarding" title={`Onboarded ${banner.onboarded} / ${banner.total} teammates`} tools={privacyTag} />
+              <PanelHead
+                eyebrow={isManagerView ? "Lead onboarding" : "Crew onboarding"}
+                title={`Onboarded ${banner.onboarded} / ${banner.total} ${subjectPlural}`}
+                tools={privacyTag}
+              />
               <SegMeter value={bannerPct} segments={30} tone="emerald" size="lg" label="Team onboarding progress" />
               <div className="row-between">
                 <span className="t-small">
@@ -551,7 +569,10 @@ export default function LeadTeamsWorkspace({
           span: 4,
           render: () => (
             <Panel tone="amber">
-              <PanelHead eyebrow="Needs attention" title={`${attention.length} teammate${attention.length === 1 ? "" : "s"}`} />
+              <PanelHead
+                eyebrow="Needs attention"
+                title={`${attention.length} ${subjectSingular}${attention.length === 1 ? "" : "s"}`}
+              />
               {attention.length === 0 ? (
                 <Empty icon={CheckCircle2} title="Everyone is on track" tone="emerald">
                   Blockers, pending onboarding and due evaluations show up here.
@@ -582,9 +603,13 @@ export default function LeadTeamsWorkspace({
         <div className="stack-lg">
           <PageHead
             tone="emerald"
-            eyebrow="Teams · Overview"
-            title="Team command centre"
-            sub="One folder per teammate — open it for progress and completion trend, or ask MOiE a scoped question."
+            eyebrow={isManagerView ? "Manager · Overview" : "Teams · Overview"}
+            title={isManagerView ? "Managed leads command centre" : "Team command centre"}
+            sub={
+              isManagerView
+                ? "Onboard project leads to unlock their Career space, review 15-day audits, or ask MOiE a scoped career question."
+                : "One folder per teammate — open it for progress and completion trend, or ask MOiE a scoped question."
+            }
             actions={actions}
           />
           {feedback}

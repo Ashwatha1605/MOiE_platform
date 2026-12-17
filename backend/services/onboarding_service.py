@@ -209,6 +209,20 @@ def sync_roster_from_coe_hub(
         secondary_lead_ids = [
             str(sl["id"]) for sl in (proj.get("secondary_leads") or []) if sl.get("id")
         ]
+
+        # Manager-ready extraction (automatically handles upcoming COE Hub manager fields)
+        raw_mgr = proj.get("manager") or proj.get("primary_manager") or {}
+        incoming_manager_id = (
+            UUID(str(raw_mgr["id"]))
+            if isinstance(raw_mgr, dict) and raw_mgr.get("id")
+            else (UUID(str(proj["manager_id"])) if proj.get("manager_id") else None)
+        )
+        incoming_sec_mgr_ids = [
+            str(sm["id"]) if isinstance(sm, dict) else str(sm)
+            for sm in (proj.get("secondary_managers") or proj.get("secondary_manager_ids") or [])
+            if (isinstance(sm, dict) and sm.get("id")) or (isinstance(sm, str) and sm)
+        ]
+
         project_skills = proj.get("project_skills") or []
 
         sync_row = (
@@ -223,6 +237,8 @@ def sync_roster_from_coe_hub(
                 code=proj["code"],
                 primary_lead_id=primary_lead_id,
                 secondary_lead_ids=secondary_lead_ids,
+                manager_id=incoming_manager_id,
+                secondary_manager_ids=incoming_sec_mgr_ids,
                 project_skills=project_skills,
                 timezone=proj.get("timezone", "Asia/Kolkata"),
                 status=proj.get("status", "active"),
@@ -234,11 +250,19 @@ def sync_roster_from_coe_hub(
             sync_row.code = proj["code"]
             sync_row.primary_lead_id = primary_lead_id
             sync_row.secondary_lead_ids = secondary_lead_ids
+            # Preserve MOiE-assigned manager if COE Hub hasn't started sending manager fields yet
+            if incoming_manager_id is not None:
+                sync_row.manager_id = incoming_manager_id
+            if incoming_sec_mgr_ids:
+                sync_row.secondary_manager_ids = incoming_sec_mgr_ids
             sync_row.project_skills = project_skills
             sync_row.timezone = proj.get("timezone", "Asia/Kolkata")
             sync_row.status = proj.get("status", "active")
             sync_row.last_synced_at = now
         synced_projects += 1
+
+        effective_manager_id = sync_row.manager_id
+        effective_sec_mgrs = list(sync_row.secondary_manager_ids or [])
 
         active_tester_ids: set[UUID] = set()
         default_skill_map = {
@@ -273,6 +297,7 @@ def sync_roster_from_coe_hub(
                 profile = MoieOnboardingProfile(
                     tester_id=tester_id,
                     coe_project_id=coe_project_id,
+                    subject_role="tester",
                     status="pending_onboarding",
                     technical_skills_json=seeded_skills,
                 )
@@ -299,8 +324,82 @@ def sync_roster_from_coe_hub(
                 profile.status = "pending_onboarding"
                 profile.updated_at = now
 
-        # Archive testers removed from project (or closed project) — only when syncing with
-        # full Lead/Admin/Service visibility, never from a partial Tester-scoped token.
+        # Manager -> Lead hierarchy: if this project has a Manager, ensure managed Project Leads
+        # have a `subject_role='project_lead'` onboarding profile managed by the Manager!
+        active_lead_ids: set[UUID] = set()
+        if effective_manager_id or effective_sec_mgrs:
+            lead_entries: List[tuple[UUID, str]] = []
+            explicit_managed_leads = proj.get("managed_leads")
+            if isinstance(explicit_managed_leads, list) and explicit_managed_leads:
+                # Exact reporting-line leads from COE Hub `/api/manager/leads` or `/api/manager/managers`
+                for ml in explicit_managed_leads:
+                    if isinstance(ml, dict) and ml.get("id"):
+                        ml_uuid = UUID(str(ml["id"]))
+                        if all(x[0] != ml_uuid for x in lead_entries):
+                            lead_entries.append((ml_uuid, ml.get("name") or "Project Lead"))
+            else:
+                # Fallback when manager is attached directly at the project level without explicit lead list
+                if primary_lead_id:
+                    lead_entries.append((primary_lead_id, primary_lead.get("name") or "Project Lead"))
+                for sl in proj.get("secondary_leads") or []:
+                    if sl.get("id"):
+                        sl_uuid = UUID(str(sl["id"]))
+                        if all(x[0] != sl_uuid for x in lead_entries):
+                            lead_entries.append((sl_uuid, sl.get("name") or "Project Lead"))
+
+            lead_default_skills = dict(default_skill_map) or {
+                "Team Upskilling & Coaching": 3,
+                "Review Turnaround SLA": 3,
+                "Delegation & Sprint Planning": 3,
+                "Quality Governance": 3,
+            }
+            notify_mgr_id = str(effective_manager_id or effective_sec_mgrs[0])
+
+            for lead_uuid, lead_name in lead_entries:
+                active_lead_ids.add(lead_uuid)
+                lead_profile = (
+                    db.query(MoieOnboardingProfile)
+                    .filter(
+                        MoieOnboardingProfile.tester_id == lead_uuid,
+                        MoieOnboardingProfile.coe_project_id == coe_project_id,
+                    )
+                    .first()
+                )
+                if not lead_profile:
+                    lead_profile = MoieOnboardingProfile(
+                        tester_id=lead_uuid,
+                        coe_project_id=coe_project_id,
+                        subject_role="project_lead",
+                        status="pending_onboarding",
+                        technical_skills_json=lead_default_skills,
+                    )
+                    db.add(lead_profile)
+                    new_pending_profiles += 1
+
+                    coe_hub_client.push_notification(
+                        {
+                            "user_id": notify_mgr_id,
+                            "type": "moie_onboarding_required",
+                            "title": f"Onboard Lead {lead_name} to MOiE",
+                            "body": f"Project Lead {lead_name} was synced from {proj['name']}. Complete their 13-dimension baseline to unlock their Leadership Career Space.",
+                            "priority": "NORMAL",
+                            "project_id": str(coe_project_id),
+                            "idempotency_key": f"moie-lead-onboard-req-{coe_project_id}-{lead_uuid}",
+                            "metadata_": {
+                                "source": "moie_platform",
+                                "deep_link": f"/teams?onboard={lead_uuid}",
+                            },
+                        }
+                    )
+                else:
+                    if lead_profile.subject_role != "project_lead":
+                        lead_profile.subject_role = "project_lead"
+                    if lead_profile.status == "archived":
+                        lead_profile.status = "pending_onboarding"
+                        lead_profile.updated_at = now
+
+        # Archive testers/leads removed from project (or closed project) — only when syncing with
+        # full Manager/Lead/Admin/Service visibility, never from a partial Tester-scoped token.
         if allow_archive:
             existing_profiles = (
                 db.query(MoieOnboardingProfile)
@@ -308,9 +407,11 @@ def sync_roster_from_coe_hub(
                 .all()
             )
             for existing in existing_profiles:
-                if proj.get("status") == "closed" or (
-                    active_tester_ids and existing.tester_id not in active_tester_ids
-                ):
+                if existing.subject_role == "project_lead":
+                    removed = bool(active_lead_ids and existing.tester_id not in active_lead_ids)
+                else:
+                    removed = bool(active_tester_ids and existing.tester_id not in active_tester_ids)
+                if proj.get("status") == "closed" or removed:
                     if existing.status != "archived":
                         existing.status = "archived"
                         existing.updated_at = now
@@ -717,12 +818,90 @@ def submit_15day_feedback(
     }
 
 
+def assign_project_manager(
+    db: Session,
+    coe_project_id: UUID,
+    manager_id: UUID,
+    secondary_manager_ids: Optional[List[UUID]] = None,
+) -> Dict[str, Any]:
+    """Assign a Manager to a synced project (usable immediately before COE Hub exposes manager_id).
+
+    Automatically creates `pending_onboarding` profiles (`subject_role='project_lead'`) for the
+    project's Primary & Secondary Leads so the Manager can onboard them and gate their Career Space.
+    """
+    project = (
+        db.query(MoieProjectSync)
+        .filter(MoieProjectSync.coe_project_id == coe_project_id)
+        .first()
+    )
+    if not project:
+        raise ValueError("Synced project not found")
+
+    project.manager_id = manager_id
+    if secondary_manager_ids is not None:
+        project.secondary_manager_ids = [str(x) for x in secondary_manager_ids]
+    project.last_synced_at = datetime.now(timezone.utc)
+
+    lead_ids: List[UUID] = []
+    if project.primary_lead_id:
+        lead_ids.append(project.primary_lead_id)
+    for sl_str in project.secondary_lead_ids or []:
+        try:
+            sl_u = UUID(str(sl_str))
+            if sl_u not in lead_ids:
+                lead_ids.append(sl_u)
+        except ValueError:
+            pass
+
+    default_skills = {
+        str(s["name"]): 2 for s in (project.project_skills or []) if isinstance(s, dict) and s.get("name")
+    } or {
+        "Team Upskilling & Coaching": 3,
+        "Review Turnaround SLA": 3,
+        "Delegation & Sprint Planning": 3,
+    }
+
+    created_lead_profiles: List[str] = []
+    for lid in lead_ids:
+        existing = (
+            db.query(MoieOnboardingProfile)
+            .filter(
+                MoieOnboardingProfile.tester_id == lid,
+                MoieOnboardingProfile.coe_project_id == coe_project_id,
+            )
+            .first()
+        )
+        if not existing:
+            db.add(
+                MoieOnboardingProfile(
+                    tester_id=lid,
+                    coe_project_id=coe_project_id,
+                    subject_role="project_lead",
+                    status="pending_onboarding",
+                    technical_skills_json=default_skills,
+                )
+            )
+            created_lead_profiles.append(str(lid))
+        else:
+            existing.subject_role = "project_lead"
+
+    db.commit()
+    return {
+        "coe_project_id": str(coe_project_id),
+        "manager_id": str(manager_id),
+        "secondary_manager_ids": list(project.secondary_manager_ids or []),
+        "leads_linked": [str(x) for x in lead_ids],
+        "new_lead_profiles_created": len(created_lead_profiles),
+    }
+
+
 def serialize_onboarding_profile(profile: MoieOnboardingProfile) -> Dict[str, Any]:
     return {
         "id": str(profile.id),
         "tester_id": str(profile.tester_id),
         "coe_project_id": str(profile.coe_project_id),
         "onboarded_by_lead_id": str(profile.onboarded_by_lead_id) if profile.onboarded_by_lead_id else None,
+        "subject_role": profile.subject_role or "tester",
         "status": profile.status,
         "productivity_baseline_pct": profile.productivity_baseline_pct,
         "productivity_target_pct": profile.productivity_target_pct,

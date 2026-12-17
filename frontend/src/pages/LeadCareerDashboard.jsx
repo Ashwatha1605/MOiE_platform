@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowRight, CheckCircle2, Clock, RefreshCw, ShieldCheck, Sparkles, Users } from "lucide-react";
+import { Activity, ArrowRight, CheckCircle2, Clock, Lock, RefreshCw, ShieldCheck, Sparkles, Users } from "lucide-react";
 import { api } from "../api/client";
 import ActivityCalendarCard from "../components/ActivityCalendarCard";
 import MentoringChat from "./MentoringChat";
 import { Empty, Loading, Metric, Notice, PageHead, Panel, PanelHead, SkeletonPage, Tag } from "../ui/Panel";
 import { Ring, SegMeter } from "../ui/Meters";
+import AICore from "../ui/AICore";
 import Medal from "../ui/Medal";
 import WidgetBoard from "../ui/WidgetBoard";
 import { deriveLeadershipMilestones } from "../lib/gamification";
@@ -79,7 +80,14 @@ function HealthGauge({ health, score }) {
   );
 }
 
-export default function LeadCareerDashboard({ user, section = "overview", onNavigate = () => {}, onJumpToTeams }) {
+export default function LeadCareerDashboard({
+  user,
+  section = "overview",
+  onNavigate = () => {},
+  onJumpToTeams,
+  onSwitchPersonal,
+  onSwitchTeams,
+}) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -111,6 +119,38 @@ export default function LeadCareerDashboard({ user, section = "overview", onNavi
           </button>
         </div>
       </div>
+    );
+  }
+
+  /* ── Locked until Manager completes Lead onboarding (Teams & Personal stay open!) ── */
+  if (data?.locked) {
+    return (
+      <Panel hero tone="amber" className="locked-hero">
+        <AICore size={110} state="standby" label="Leadership career agent standing by" />
+        <Tag tone="amber" icon={Clock}>Status · Awaiting Manager Onboarding</Tag>
+        <h2 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>
+          Your Manager is calibrating your Leadership Career baseline
+        </h2>
+        <p className="t-body" style={{ maxWidth: 560, textAlign: "center", margin: 0 }}>
+          {data.message ||
+            "Your Manager is setting up your Leadership Career Mentoring baseline — check back shortly! Your My Teams workspace (to onboard and manage your testers) and your Private Personal tab are ready to use right now."}
+        </p>
+        <div className="row-wrap" style={{ justifyContent: "center", gap: 10 }}>
+          {onSwitchTeams && (
+            <button type="button" className="btn btn-primary" onClick={onSwitchTeams}>
+              <Users size={15} /> Open My Teams (Manage Testers)
+            </button>
+          )}
+          {onSwitchPersonal && (
+            <button type="button" className="btn btn-emerald" onClick={onSwitchPersonal}>
+              <Lock size={15} /> Open my private Personal space
+            </button>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={load}>
+            <RefreshCw size={14} /> Refresh status
+          </button>
+        </div>
+      </Panel>
     );
   }
 

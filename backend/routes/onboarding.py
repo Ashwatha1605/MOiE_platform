@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.auth import AuthenticatedUser, PrivacyPolicyGuard, get_current_user, require_lead_user
@@ -17,6 +18,7 @@ from backend.services.coe_hub_client import coe_hub_client
 from backend.services.onboarding_service import (
     Feedback15DaySubmission,
     OnboardingSubmission,
+    assign_project_manager,
     serialize_onboarding_profile,
     snapshot_profile_scores,
     submit_15day_feedback,
@@ -34,6 +36,35 @@ def trigger_roster_sync(
 ):
     """Sync active projects & teammates from COE Hub into MOiE."""
     return sync_roster_from_coe_hub(db, bearer_token=current_user.raw_token)
+
+
+class AssignManagerRequest(BaseModel):
+    manager_id: UUID
+    secondary_manager_ids: Optional[List[UUID]] = Field(default=None)
+
+
+@router.post("/onboarding/projects/{coe_project_id}/assign-manager")
+def assign_manager_to_project(
+    coe_project_id: UUID,
+    payload: AssignManagerRequest,
+    current_user: AuthenticatedUser = Depends(require_lead_user),
+    db: Session = Depends(get_db),
+):
+    """Assign a Manager to a synced COE Hub project (Manager/Admin only) and create pending Lead onboarding profiles."""
+    if not current_user.can_manage_leads:
+        raise HTTPException(
+            status_code=403,
+            detail="Only Managers or Admins can assign a Manager to a project.",
+        )
+    try:
+        return assign_project_manager(
+            db,
+            coe_project_id=coe_project_id,
+            manager_id=payload.manager_id,
+            secondary_manager_ids=payload.secondary_manager_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.post("/onboarding/run-15day-check")

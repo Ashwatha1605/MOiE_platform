@@ -187,6 +187,37 @@ class HubNativeAdapter:
                 if isinstance(s, dict) and s.get("id"):
                     secondary.append({"id": str(s["id"]), "name": s.get("name"), "email": s.get("email")})
                     self._remember(s["id"], s.get("name"), s.get("email"), "project_lead")
+
+            # Manager-ready extraction: automatically picks up COE Hub manager fields once added
+            raw_mgr = p.get("manager") or p.get("primary_manager")
+            primary_manager = None
+            if isinstance(raw_mgr, dict) and raw_mgr.get("id"):
+                primary_manager = {
+                    "id": str(raw_mgr["id"]),
+                    "name": raw_mgr.get("name"),
+                    "email": raw_mgr.get("email"),
+                }
+            elif p.get("manager_id"):
+                primary_manager = {
+                    "id": str(p["manager_id"]),
+                    "name": p.get("manager_name"),
+                    "email": p.get("manager_email"),
+                }
+            if primary_manager:
+                self._remember(primary_manager["id"], primary_manager.get("name"), primary_manager.get("email"), "manager")
+
+            secondary_managers = []
+            for sm in (p.get("secondary_managers") or p.get("managers") or []):
+                if isinstance(sm, dict) and sm.get("id"):
+                    sm_id = str(sm["id"])
+                    if primary_manager and sm_id == primary_manager["id"]:
+                        continue
+                    secondary_managers.append({"id": sm_id, "name": sm.get("name"), "email": sm.get("email")})
+                    self._remember(sm_id, sm.get("name"), sm.get("email"), "manager")
+                elif isinstance(sm, str) and sm:
+                    if not primary_manager or sm != primary_manager["id"]:
+                        secondary_managers.append({"id": sm})
+
             testers = [
                 {
                     "id": str(t["id"]),
@@ -209,6 +240,8 @@ class HubNativeAdapter:
                     "timezone": self._tz(),
                     "shift_start_time": p.get("shift_start_time"),
                     "shift_end_time": p.get("shift_end_time"),
+                    "manager": primary_manager or {},
+                    "secondary_managers": secondary_managers,
                     "primary_lead": primary or {},
                     "secondary_leads": secondary,
                     "testers": testers,

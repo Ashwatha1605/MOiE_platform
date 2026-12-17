@@ -43,6 +43,14 @@ def get_teams_overview(
     PrivacyPolicyGuard.forbid_personal_scope_on_team_route(scope)
 
     managed_project_ids = PrivacyPolicyGuard.lead_managed_project_ids(db, current_user)
+    if current_user.is_manager and not managed_project_ids:
+        # Auto-sync once when a Manager opens Teams before any project/lead has been synced
+        try:
+            from backend.services.onboarding_service import sync_roster_from_coe_hub
+            sync_roster_from_coe_hub(db, bearer_token=current_user.raw_token, allow_archive=True)
+            managed_project_ids = PrivacyPolicyGuard.lead_managed_project_ids(db, current_user)
+        except Exception:
+            pass
     projects = (
         db.query(MoieProjectSync)
         .filter(MoieProjectSync.coe_project_id.in_(managed_project_ids))
@@ -52,16 +60,15 @@ def get_teams_overview(
     )
     project_map = {p.coe_project_id: p for p in projects}
 
-    profiles = (
-        db.query(MoieOnboardingProfile)
-        .filter(
-            MoieOnboardingProfile.coe_project_id.in_(managed_project_ids),
-            MoieOnboardingProfile.status != "archived",
-        )
-        .all()
-        if managed_project_ids
-        else []
+    prof_q = db.query(MoieOnboardingProfile).filter(
+        MoieOnboardingProfile.coe_project_id.in_(managed_project_ids),
+        MoieOnboardingProfile.status != "archived",
     )
+    if current_user.managed_subject_role is not None:
+        prof_q = prof_q.filter(
+            MoieOnboardingProfile.subject_role == current_user.managed_subject_role
+        )
+    profiles = prof_q.all() if managed_project_ids else []
 
     today = date.today()
     teammates: List[Dict[str, Any]] = []
@@ -163,6 +170,8 @@ def get_teams_overview(
                 "project_id": str(prof.coe_project_id),
                 "project_name": proj.name if proj else "Project",
                 "project_code": proj.code if proj else "PRJ",
+                "subject_role": prof.subject_role or "tester",
+                "role_label": "Project Lead" if (prof.subject_role == "project_lead") else "QA Tester",
                 "onboarding_status": prof.status,
                 "status_badge": badge,
                 "feedback_due": is_feedback_due,
@@ -200,6 +209,12 @@ def get_teams_overview(
 
     return {
         "scope": "career",
+        "managing_role": current_user.managed_subject_role or "all",
+        "managing_label": (
+            "Project Leads"
+            if current_user.is_manager
+            else ("Leads & Testers" if current_user.is_admin else "Testers")
+        ),
         "privacy_notice": "Teams view shows career telemetry, onboarding progress, and structured career digests only. Personal spaces are strictly isolated.",
         "onboarding_banner": {
             "onboarded": onboarded_count,

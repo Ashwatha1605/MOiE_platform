@@ -244,7 +244,8 @@ def test_secondary_lead_can_access_managed_team(client):
     sec_lead_headers = _auth_header(MOCK_LEAD_HARIEDH_ID, "project_lead")
     res = client.get("/api/teams/overview", headers=sec_lead_headers)
     assert res.status_code == 200
-    assert res.json()["onboarding_banner"]["total"] == 3
+    # 3 testers on AIDEV (secondary lead) + 1 tester on PAYCORE (primary lead)
+    assert res.json()["onboarding_banner"]["total"] == 4
 
 
 def test_onboarding_validation_rejects_invalid_ranges(client):

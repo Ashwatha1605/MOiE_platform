@@ -29,6 +29,7 @@ MOCK_PROJECT_PAYCORE_ID = UUID("11111111-1111-4111-8111-111111111102")
 
 MOCK_LEAD_BADARI_ID = UUID("22222222-2222-4222-8222-222222222201")
 MOCK_LEAD_HARIEDH_ID = UUID("22222222-2222-4222-8222-222222222202")
+MOCK_MANAGER_SAMPATH_ID = UUID("22222222-2222-4222-8222-222222222299")
 MOCK_TESTER_ASH_ID = UUID("33333333-3333-4333-8333-333333333301")
 MOCK_TESTER_MADHU_ID = UUID("33333333-3333-4333-8333-333333333302")
 MOCK_TESTER_KIRAN_ID = UUID("33333333-3333-4333-8333-333333333303")
@@ -44,6 +45,16 @@ MOCK_SKILL_IDS = {
 }
 
 MOCK_USERS: Dict[str, Dict[str, Any]] = {
+    str(MOCK_MANAGER_SAMPATH_ID): {
+        "id": str(MOCK_MANAGER_SAMPATH_ID),
+        "name": "Sampath Kumar",
+        "email": "sampath@qa.local",
+        "password": "password123",
+        "role": "manager",
+        "capacity_hours_per_day": 8.0,
+        "presence_status": "available",
+        "picture": None,
+    },
     str(MOCK_LEAD_BADARI_ID): {
         "id": str(MOCK_LEAD_BADARI_ID),
         "name": "Badari N",
@@ -264,7 +275,7 @@ class CoeHubClient:
         if svc:
             return svc
         now = time.time()
-        rank = {"admin": 0, "project_lead": 1, "lead": 1}
+        rank = {"admin": 0, "manager": 0, "delivery_manager": 0, "qa_manager": 0, "project_lead": 1, "lead": 1}
         live = [(t, c) for t, c in self._tokens.items() if c.get("exp", 0) > now + 60]
         if not live:
             return None
@@ -436,6 +447,195 @@ class CoeHubClient:
 
     # ── Bridge Endpoint 1: Roster ─────────────────────────────────────────
 
+    def _enrich_roster_with_managers(
+        self, roster: Dict[str, Any], bearer_token: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Enrich live COE Hub roster with account-level Manager → Lead → Project links.
+
+        COE Hub stores Manager hierarchy in `users.manager_id`, `manager_projects`, and
+        `manager_project_allocations`, exposed natively via `/api/manager/projects`,
+        `/api/manager/leads`, and `/api/manager/managers`. Even when `/api/moie/roster`
+        does not yet include `manager` / `managed_leads`, this merges them automatically.
+        """
+        projects = roster.get("projects")
+        if not isinstance(projects, list):
+            return roster
+
+        # Always cache directory entries for primary/secondary leads & testers from roster
+        by_pid: Dict[str, Dict[str, Any]] = {}
+        for proj in projects:
+            pid = str(proj.get("project_id") or "")
+            if pid:
+                by_pid[pid] = proj
+            pl = proj.get("primary_lead")
+            if isinstance(pl, dict) and pl.get("id"):
+                self._directory.setdefault(str(pl["id"]), {}).update(
+                    {"id": str(pl["id"]), "name": pl.get("name"), "email": pl.get("email"), "role": "project_lead"}
+                )
+            for sl in proj.get("secondary_leads") or []:
+                if isinstance(sl, dict) and sl.get("id"):
+                    self._directory.setdefault(str(sl["id"]), {}).update(
+                        {"id": str(sl["id"]), "name": sl.get("name"), "email": sl.get("email"), "role": "project_lead"}
+                    )
+            for t in proj.get("testers") or []:
+                if isinstance(t, dict) and t.get("id"):
+                    self._directory.setdefault(str(t["id"]), {}).update(
+                        {
+                            "id": str(t["id"]),
+                            "name": t.get("name"),
+                            "email": t.get("email"),
+                            "role": t.get("role") or "tester",
+                            "presence_status": t.get("presence_status"),
+                        }
+                    )
+
+        token = self._pick_token(bearer_token)
+        if not token:
+            return roster
+
+        claims = self._claims(token)
+        role = str(claims.get("role") or "").lower()
+        caller_id = str(claims.get("sub") or "")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        def _attach_manager(proj_dict: Dict[str, Any], mgr_entry: Dict[str, Any]) -> None:
+            mid = str(mgr_entry["id"])
+            self._directory.setdefault(mid, {}).update(
+                {"id": mid, "name": mgr_entry.get("name"), "email": mgr_entry.get("email"), "role": "manager"}
+            )
+            cur = proj_dict.get("manager")
+            if not (isinstance(cur, dict) and cur.get("id")):
+                proj_dict["manager"] = {"id": mid, "name": mgr_entry.get("name"), "email": mgr_entry.get("email")}
+            elif str(cur["id"]) != mid:
+                secs = proj_dict.setdefault("secondary_managers", [])
+                if not any(
+                    (str(s.get("id")) if isinstance(s, dict) else str(s)) == mid
+                    for s in secs
+                ):
+                    secs.append({"id": mid, "name": mgr_entry.get("name"), "email": mgr_entry.get("email")})
+
+        def _attach_managed_lead(proj_dict: Dict[str, Any], lead_entry: Dict[str, Any]) -> None:
+            lid = str(lead_entry["id"])
+            self._directory.setdefault(lid, {}).update(
+                {
+                    "id": lid,
+                    "name": lead_entry.get("name"),
+                    "email": lead_entry.get("email"),
+                    "role": "project_lead",
+                }
+            )
+            ml = proj_dict.setdefault("managed_leads", [])
+            if not any(str(x.get("id")) == lid for x in ml):
+                ml.append({"id": lid, "name": lead_entry.get("name"), "email": lead_entry.get("email")})
+
+        try:
+            if role in ("manager", "delivery_manager", "qa_manager") and caller_id:
+                mgr_info = self._directory.get(caller_id) or {"id": caller_id, "name": "Manager", "email": None}
+                mgr_entry = {"id": caller_id, "name": mgr_info.get("name"), "email": mgr_info.get("email")}
+
+                resp_p = self._bridge_http.get(f"{self.settings.COE_HUB_BASE_URL}/api/manager/projects", headers=headers)
+                mgr_projs = resp_p.json() if resp_p.status_code == 200 and isinstance(resp_p.json(), list) else []
+                first_mgr_pid: Optional[str] = None
+                for mp in mgr_projs:
+                    pid = str(mp.get("id") or "")
+                    if not pid:
+                        continue
+                    if not first_mgr_pid:
+                        first_mgr_pid = pid
+                    proj_dict = by_pid.get(pid)
+                    if not proj_dict:
+                        proj_dict = {
+                            "project_id": pid,
+                            "name": mp.get("name") or "Project",
+                            "code": mp.get("code") or "",
+                            "status": mp.get("status") or "active",
+                            "timezone": self.settings.DEFAULT_TIMEZONE,
+                            "primary_lead": mp.get("primary_lead") or {},
+                            "secondary_leads": [],
+                            "testers": [],
+                            "project_skills": [],
+                        }
+                        projects.append(proj_dict)
+                        by_pid[pid] = proj_dict
+                    _attach_manager(proj_dict, mgr_entry)
+
+                resp_l = self._bridge_http.get(f"{self.settings.COE_HUB_BASE_URL}/api/manager/leads", headers=headers)
+                mgr_leads = resp_l.json() if resp_l.status_code == 200 and isinstance(resp_l.json(), list) else []
+                for ld in mgr_leads:
+                    lid = str(ld.get("id") or "")
+                    if not lid:
+                        continue
+                    lead_entry = {"id": lid, "name": ld.get("name"), "email": ld.get("email")}
+                    linked_any = False
+                    for lp in ld.get("projects") or []:
+                        pid = str(lp.get("id") or "")
+                        if not pid:
+                            continue
+                        proj_dict = by_pid.get(pid)
+                        if not proj_dict:
+                            proj_dict = {
+                                "project_id": pid,
+                                "name": lp.get("name") or "Project",
+                                "code": lp.get("code") or "",
+                                "status": lp.get("status") or "active",
+                                "timezone": self.settings.DEFAULT_TIMEZONE,
+                                "primary_lead": lead_entry,
+                                "secondary_leads": [],
+                                "testers": [],
+                                "project_skills": [],
+                            }
+                            projects.append(proj_dict)
+                            by_pid[pid] = proj_dict
+                        _attach_manager(proj_dict, mgr_entry)
+                        _attach_managed_lead(proj_dict, lead_entry)
+                        linked_any = True
+                    # If the lead reports to this manager but isn't linked to a project yet,
+                    # attach them to the manager's first allocated project so onboarding still works.
+                    if not linked_any and first_mgr_pid and first_mgr_pid in by_pid:
+                        _attach_manager(by_pid[first_mgr_pid], mgr_entry)
+                        _attach_managed_lead(by_pid[first_mgr_pid], lead_entry)
+
+            elif role == "admin":
+                resp_m = self._bridge_http.get(f"{self.settings.COE_HUB_BASE_URL}/api/manager/managers", headers=headers)
+                managers = resp_m.json() if resp_m.status_code == 200 and isinstance(resp_m.json(), list) else []
+                resp_l = self._bridge_http.get(f"{self.settings.COE_HUB_BASE_URL}/api/manager/leads", headers=headers)
+                all_leads = resp_l.json() if resp_l.status_code == 200 and isinstance(resp_l.json(), list) else []
+                lead_projects_map: Dict[str, List[Dict[str, Any]]] = {
+                    str(ld["id"]): (ld.get("projects") or []) for ld in all_leads if ld.get("id")
+                }
+
+                for m in managers:
+                    mid = str(m.get("id") or "")
+                    if not mid:
+                        continue
+                    mgr_entry = {"id": mid, "name": m.get("name"), "email": m.get("email")}
+                    mgr_pids = [str(pid) for pid in (m.get("project_ids") or []) if pid]
+                    for pid in mgr_pids:
+                        if pid in by_pid:
+                            _attach_manager(by_pid[pid], mgr_entry)
+                    for ld in m.get("leads") or []:
+                        lid = str(ld.get("id") or "")
+                        if not lid:
+                            continue
+                        lead_entry = {"id": lid, "name": ld.get("name"), "email": ld.get("email")}
+                        l_projs = lead_projects_map.get(lid) or []
+                        linked_any = False
+                        for lp in l_projs:
+                            pid = str(lp.get("id") or "")
+                            if pid in by_pid:
+                                _attach_manager(by_pid[pid], mgr_entry)
+                                _attach_managed_lead(by_pid[pid], lead_entry)
+                                linked_any = True
+                        if not linked_any and mgr_pids and mgr_pids[0] in by_pid:
+                            _attach_manager(by_pid[mgr_pids[0]], mgr_entry)
+                            _attach_managed_lead(by_pid[mgr_pids[0]], lead_entry)
+        except httpx.RequestError:
+            pass
+        except Exception:
+            pass
+
+        return roster
+
     def get_roster(self, bearer_token: Optional[str] = None) -> Dict[str, Any]:
         """Active projects, leads, testers and skills: `/api/moie/roster`, else built from native Hub APIs."""
         if self._use_live():
@@ -443,13 +643,14 @@ class CoeHubClient:
                 data = self._bridge_get("/api/moie/roster")
                 if data is not None:
                     data["source"] = "coe_hub_live"
-                    return data
-                return self._native_call(
+                    return self._enrich_roster_with_managers(data, bearer_token=bearer_token)
+                native = self._native_call(
                     lambda tok, _c: self._native.build_roster(tok),
                     bearer_token,
                     {"synced_at": datetime.now(timezone.utc).isoformat(), "projects": [],
                      "source": "coe_hub_live_no_token"},
                 )
+                return self._enrich_roster_with_managers(native, bearer_token=bearer_token)
             except httpx.RequestError:
                 self._mark_offline()
                 if not self._allow_fallback():
@@ -543,7 +744,50 @@ class CoeHubClient:
                             "description": "Latency profiling, k6/Locust load tests & bottleneck spotting",
                         },
                     ],
-                }
+                },
+                {
+                    "project_id": str(MOCK_PROJECT_PAYCORE_ID),
+                    "name": "PayCore QA",
+                    "code": "PAYCORE",
+                    "status": "active",
+                    "timezone": "Asia/Kolkata",
+                    "shift_start_time": "09:00:00",
+                    "shift_end_time": "18:00:00",
+                    "manager": {
+                        "id": str(MOCK_MANAGER_SAMPATH_ID),
+                        "name": "Sampath Kumar",
+                        "email": "sampath@qa.local",
+                    },
+                    "secondary_managers": [],
+                    "primary_lead": {
+                        "id": str(MOCK_LEAD_HARIEDH_ID),
+                        "name": "Hariedh",
+                        "email": "hariedh@qa.local",
+                    },
+                    "secondary_leads": [],
+                    "testers": [
+                        {
+                            "id": str(MOCK_TESTER_KIRAN_ID),
+                            "name": "Kiran",
+                            "email": "kiran@qa.local",
+                            "role": "tester",
+                            "capacity_hours_per_day": 8.0,
+                            "presence_status": "available",
+                        },
+                    ],
+                    "project_skills": [
+                        {
+                            "id": str(MOCK_SKILL_IDS["API Testing"]),
+                            "name": "API Testing",
+                            "description": "REST, GraphQL, contract & auth payload validation",
+                        },
+                        {
+                            "id": str(MOCK_SKILL_IDS["Security & Auth QA"]),
+                            "name": "Security & Auth QA",
+                            "description": "RBAC, JWT rotation, IDOR & session security checks",
+                        },
+                    ],
+                },
             ],
         }
 

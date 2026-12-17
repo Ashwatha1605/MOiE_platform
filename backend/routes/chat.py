@@ -108,7 +108,10 @@ def list_threads(
     current_user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if scope == "career":
+    if scope == "personal":
+        if subject_user_id and subject_user_id != current_user.id:
+            PrivacyPolicyGuard.require_personal_owner(current_user, subject_user_id)
+    elif scope == "career":
         PrivacyPolicyGuard.assert_career_space_unlocked(db, current_user)
     elif scope == "lead_team_query":
         PrivacyPolicyGuard.require_lead_or_admin(current_user)
@@ -137,7 +140,10 @@ def create_thread(
     current_user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if req.scope == "career":
+    if req.scope == "personal":
+        if req.subject_user_id and req.subject_user_id != current_user.id:
+            PrivacyPolicyGuard.require_personal_owner(current_user, req.subject_user_id)
+    elif req.scope == "career":
         PrivacyPolicyGuard.assert_career_space_unlocked(db, current_user, req.coe_project_id)
     elif req.scope == "lead_team_query":
         if not req.subject_user_id:

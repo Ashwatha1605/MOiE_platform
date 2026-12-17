@@ -214,6 +214,7 @@ export default function App() {
     if (space === "teams" && user.can_manage_teams) {
       return (
         <LeadTeamsWorkspace
+          user={user}
           userId={user.id}
           section={section}
           onNavigate={(sec) => navigate("teams", sec)}
@@ -232,6 +233,8 @@ export default function App() {
           user={user}
           section={section}
           onNavigate={(sec) => navigate("career", sec)}
+          onSwitchPersonal={() => navigate("personal", "command")}
+          onSwitchTeams={() => navigate("teams", "overview")}
           onJumpToTeams={(testerId, actionType) => {
             if (actionType === "feedback_15d") {
               setFeedbackDeepLinkId(testerId);

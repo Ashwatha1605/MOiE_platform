@@ -99,10 +99,16 @@ def run_15day_feedback_check(db: Session, as_of: Optional[date] = None) -> Dict[
 
         proj = projects_by_id.get(profile.coe_project_id)
         recipient_id = None
-        if proj and proj.primary_lead_id:
-            recipient_id = str(proj.primary_lead_id)
-        elif proj and proj.secondary_lead_ids:
-            recipient_id = str(proj.secondary_lead_ids[0])
+        if profile.subject_role == "project_lead":
+            if proj and proj.manager_id:
+                recipient_id = str(proj.manager_id)
+            elif proj and proj.secondary_manager_ids:
+                recipient_id = str(proj.secondary_manager_ids[0])
+        else:
+            if proj and proj.primary_lead_id:
+                recipient_id = str(proj.primary_lead_id)
+            elif proj and proj.secondary_lead_ids:
+                recipient_id = str(proj.secondary_lead_ids[0])
 
         if recipient_id:
             tester_info = coe_hub_client.get_user_profile(profile.tester_id)

@@ -7,7 +7,10 @@ import { Panel, Tag } from "../../ui/Panel";
 export const badgeTone = (badge) =>
   badge === "Pending Onboarding" ? "amber" : badge === "Blocked" ? "rose" : badge === "15-Day Feedback Due" ? "violet" : "emerald";
 
-export const roleLine = (t) => (t.experience_tier ? `${t.experience_tier} tier · QA tester` : "QA tester");
+export const roleLine = (t) => {
+  const base = t.subject_role === "project_lead" ? "Project lead" : "QA tester";
+  return t.experience_tier ? `${t.experience_tier} tier · ${base}` : base;
+};
 
 /** One teammate = one profile panel. Pending teammates get an Onboard call-to-action. */
 export default function CrewCard({ t, onOnboard, onOpen, onAsk }) {
@@ -56,7 +59,7 @@ export default function CrewCard({ t, onOnboard, onOpen, onAsk }) {
       <div className="row" style={{ gap: 8, marginTop: "auto" }}>
         {pending ? (
           <button type="button" className="btn btn-primary grow" onClick={onOnboard}>
-            <UserPlus size={14} /> Onboard tester
+            <UserPlus size={14} /> {t.subject_role === "project_lead" ? "Onboard lead" : "Onboard tester"}
           </button>
         ) : (
           <>

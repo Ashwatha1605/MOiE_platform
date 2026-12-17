@@ -290,23 +290,35 @@ def get_lead_career_dashboard(
     current_user: AuthenticatedUser = Depends(require_lead_user),
     db: Session = Depends(get_db),
 ):
-    """Lead — Career Dashboard (Section 10.3: SLA turnaround, standup cadence, pending Lead actions)."""
+    """Lead / Manager — Career Dashboard (own leadership growth, operational health & pending actions).
+
+    If current_user is a Project Lead managed by a Manager who hasn't onboarded them yet,
+    returns `locked: True` (while their My Teams tab for managing Testers remains fully unlocked!).
+    """
+    if current_user.is_lead:
+        unlocked, lead_prof = PrivacyPolicyGuard.has_lead_career_gate(db, current_user)
+        if not unlocked:
+            return {
+                "scope": "career",
+                "locked": True,
+                "locked_by": "manager",
+                "status": lead_prof.status if lead_prof else "pending_onboarding",
+                "message": "Your Manager is setting up your Leadership Career Mentoring baseline — check back shortly! Your My Teams workspace (to onboard and manage your testers) and your Private Personal tab are ready to use right now.",
+            }
+
     managed_ids = PrivacyPolicyGuard.lead_managed_project_ids(db, current_user)
     lead_ctx = coe_hub_client.get_lead_team_context(
         current_user.id, days=14, bearer_token=current_user.raw_token
     )
     ops = lead_ctx.get("operational_metrics", {})
 
-    profiles = (
-        db.query(MoieOnboardingProfile)
-        .filter(
-            MoieOnboardingProfile.coe_project_id.in_(managed_ids),
-            MoieOnboardingProfile.status != "archived",
-        )
-        .all()
-        if managed_ids
-        else []
+    prof_q = db.query(MoieOnboardingProfile).filter(
+        MoieOnboardingProfile.coe_project_id.in_(managed_ids),
+        MoieOnboardingProfile.status != "archived",
     )
+    if current_user.managed_subject_role is not None:
+        prof_q = prof_q.filter(MoieOnboardingProfile.subject_role == current_user.managed_subject_role)
+    profiles = prof_q.all() if managed_ids else []
     today = date.today()
     pending_onboarding = [p for p in profiles if p.status == "pending_onboarding"]
     feedback_due = [

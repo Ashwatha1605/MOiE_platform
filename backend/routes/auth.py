@@ -55,20 +55,30 @@ def get_me(
     current_user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Return authenticated user identity, Career Agent lock state, and COE Hub bridge mode."""
-    profiles = (
-        db.query(MoieOnboardingProfile)
-        .filter(MoieOnboardingProfile.tester_id == current_user.id)
-        .all()
-    )
-    has_active_onboarding = current_user.can_manage_teams or any(
-        p.status == "active" for p in profiles
-    )
-    primary_status = (
-        "active"
-        if has_active_onboarding
-        else (profiles[0].status if profiles else "pending_onboarding")
-    )
+    """Return authenticated user identity, Career Agent lock state, role hierarchy, and COE Hub mode."""
+    from backend.auth import PrivacyPolicyGuard
+
+    if current_user.is_manager or current_user.is_admin:
+        has_active_onboarding = True
+        primary_status = "active"
+    elif current_user.is_lead:
+        has_active_onboarding, lead_prof = PrivacyPolicyGuard.has_lead_career_gate(db, current_user)
+        primary_status = "active" if has_active_onboarding else (lead_prof.status if lead_prof else "pending_onboarding")
+    else:
+        profiles = (
+            db.query(MoieOnboardingProfile)
+            .filter(
+                MoieOnboardingProfile.tester_id == current_user.id,
+                MoieOnboardingProfile.subject_role == "tester",
+            )
+            .all()
+        )
+        has_active_onboarding = any(p.status == "active" for p in profiles)
+        primary_status = (
+            "active"
+            if has_active_onboarding
+            else (profiles[0].status if profiles else "pending_onboarding")
+        )
 
     return {
         "id": str(current_user.id),
@@ -76,7 +86,11 @@ def get_me(
         "email": current_user.email,
         "role": current_user.role,
         "picture": current_user.picture,
+        "is_manager": current_user.is_manager,
+        "is_lead": current_user.is_lead,
+        "can_manage_leads": current_user.can_manage_leads,
         "can_manage_teams": current_user.can_manage_teams,
+        "managed_subject_role": current_user.managed_subject_role,
         "career_agent_status": primary_status,
         "career_unlocked": has_active_onboarding,
         "coe_hub_live": coe_hub_client.is_live,

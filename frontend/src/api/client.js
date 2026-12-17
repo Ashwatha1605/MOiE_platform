@@ -102,8 +102,13 @@ export const api = {
   updatePersonalSkill: (id, payload) =>
     request(`/personal/skills/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
 
-  // Lead Teams, Onboarding & 15-Day Feedback
+  // Lead / Manager Teams, Onboarding & 15-Day Feedback
   syncRoster: () => request("/onboarding/sync-roster", { method: "POST" }),
+  assignProjectManager: (coeProjectId, payload) =>
+    request(`/onboarding/projects/${coeProjectId}/assign-manager`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   run15DayCheck: () => request("/onboarding/run-15day-check", { method: "POST" }),
   getTeamsOverview: () => request("/teams/overview"),
   getTeammateProgress: (testerId, projectId) =>
