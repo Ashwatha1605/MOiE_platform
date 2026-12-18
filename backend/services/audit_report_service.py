@@ -39,16 +39,8 @@ from backend.models.onboarding import (
     MoieOnboardingProfile,
     MoieProjectSync,
 )
+from backend.prompts import AUDIT_REPORT_SYSTEM_PROMPT, PROMPT_VERSION
 from backend.services.coe_hub_client import coe_hub_client
-
-# Verbatim Sampath AI Mentoring Framework Audit System Prompt used when enriching executive commentary
-AUDIT_REPORT_SYSTEM_PROMPT = (
-    "SMART PROMPT: AI MENTORING PROGRESS & INTERACTION AUDIT (Manager Review – Sampath AI Mentoring Framework).\n"
-    "Generate concise, strictly evidence-based executive mentoring commentary for a Project Lead reviewing a tester's "
-    "15-day career progress. NEVER fabricate counts, dates, or competencies. Distinguish self-reported statements from "
-    "independently verified COE Hub work telemetry. Highlight what improved vs. what decreased compared to the prior "
-    "15-day cycle. Keep it crisp, objective, and actionable (4-6 sentences max)."
-)
 
 MATURITY_LABELS = {
     1: "L1 – Beginner",
@@ -483,6 +475,7 @@ def _try_ollama_executive_commentary(
     metrics: Dict[str, Any],
     comparison: Dict[str, Any],
     focus_tags: List[str],
+    subject_role: str = "tester",
 ) -> Optional[str]:
     """Optionally enrich executive narrative via local Ollama (strictly grounded; skipped in pytest)."""
     if os.environ.get("MOIE_DISABLE_OLLAMA", "").lower() in ("1", "true", "yes"):
@@ -490,20 +483,21 @@ def _try_ollama_executive_commentary(
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return None
     settings = get_settings()
-    imp = "; ".join(x["note"] for x in (comparison.get("improved") or [])[:4]) or "none yet (baseline cycle)"
+    subj_label = "Project Lead" if subject_role == "project_lead" else "QA Tester"
+    reviewer_label = "Manager" if subject_role == "project_lead" else "Project Lead"
+    imp = "; ".join(x["note"] for x in (comparison.get("improved") or [])[:4]) or "N/A (baseline cycle)"
     dec = "; ".join(x["note"] for x in (comparison.get("decreased") or [])[:4]) or "none"
     user_prompt = (
-        f"Trainee: {tester_name} | Period: {period_label} | Overall: {overall_assessment}\n"
-        f"Verified 15-day COE Hub work: {metrics['tasks_submitted']}/{metrics['tasks_total']} tasks ({metrics['task_completion_pct']}%), "
+        f"Subject: {tester_name} (Role: {subj_label}) | Reviewer: {reviewer_label} | Period: {period_label} | Overall: {overall_assessment}\n"
+        f"A. Independently verified 15-day COE Hub work: {metrics['tasks_submitted']}/{metrics['tasks_total']} tasks ({metrics['task_completion_pct']}%), "
         f"{metrics['dsr_streak_days']}-day DSR streak ({metrics['dsr_submitted_count']} DSRs), "
         f"{metrics['testsmith_runs']} TestSmith runs, {metrics['bugs_reported']} bugs filed, {metrics['blockers_count']} blocker(s).\n"
-        f"MOiE Career Chat engagement: {metrics['career_chat_sessions']} session(s), {metrics['career_user_messages']} message(s) across {len(metrics['active_chat_dates'])} active day(s).\n"
-        f"Upskilling: {metrics['itransform_completed']}/{metrics['itransform_total']} iTransform completed ({metrics['itransform_avg_pct']}% avg), "
+        f"B. Self-reported & learning progress: {metrics['itransform_completed']}/{metrics['itransform_total']} iTransform completed ({metrics['itransform_avg_pct']}% avg), "
         f"{metrics['practice_tasks_done']}/{metrics['practice_tasks_total']} MOiE stretch tasks completed.\n"
+        f"C. Mentoring interaction evidence: {metrics['career_chat_sessions']} career session(s), {metrics['career_user_messages']} message(s) across {len(metrics['active_chat_dates'])} active day(s).\n"
         f"Focus areas: {', '.join(focus_tags) or 'general QA'}.\n"
-        f"Improved vs previous cycle: {imp}\n"
-        f"Decreased vs previous cycle: {dec}\n"
-        "Write a crisp 4-sentence manager executive commentary summarizing trajectory, strengths, what improved/decreased, and immediate Lead focus."
+        f"Cycle comparison — Improved (↑): {imp} | Decreased (↓): {dec}\n"
+        "Follow STEP 1–6 and OUTPUT RULES to generate the concise Section J executive commentary (maximum 6 sentences)."
     )
     try:
         with httpx.Client(timeout=18.0) as client:
@@ -1217,8 +1211,17 @@ def generate_15day_audit_report(
     }
 
     # Section J: Manager Executive Summary (optionally enriched by Ollama)
+    subject_role = getattr(profile, "subject_role", None) or "tester"
     llm_commentary = (
-        _try_ollama_executive_commentary(tester_name, period_label, overall_assessment, metrics, comparison, focus_tags)
+        _try_ollama_executive_commentary(
+            tester_name,
+            period_label,
+            overall_assessment,
+            metrics,
+            comparison,
+            focus_tags,
+            subject_role=subject_role,
+        )
         if use_llm
         else None
     )
@@ -1285,6 +1288,8 @@ def generate_15day_audit_report(
             "reporting_period": period_label,
             "assessment_type": "Automated 15-day evidence-based career review",
             "overall_assessment": overall_assessment,
+            "prompt_version": PROMPT_VERSION,
+            "subject_role": subject_role,
             "privacy_note": "Career telemetry & Career Chat only — Personal Space is strictly excluded and never queried.",
         },
         "evidence_scope": {

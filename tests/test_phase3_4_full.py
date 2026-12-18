@@ -807,6 +807,73 @@ def test_coe_hub_native_manager_enrichment_syncs_exact_managed_leads(test_db, mo
     assert prof is not None and prof.tester_id == badari_id
 
 
+def test_v2_system_prompts_and_role_framing(client):
+    """Verify Version 2.0 centralized prompts are wired across all 5 agent touchpoints
+    with role-aware Manager/Lead framing, evidence rules, and report prompt_version tagging.
+    """
+    from backend.prompts import AUDIT_REPORT_SYSTEM_PROMPT, PROMPT_VERSION, build_personal_goal_task_prompt
+    from backend.services.agent_orchestrator import _build_system_prompt
+
+    assert PROMPT_VERSION == "2.0"
+
+    # 1. Personal Growth Coach v2.0
+    p_prompt = _build_system_prompt(
+        "personal",
+        {"user": {"name": "Ash"}, "personal_goals": [{"title": "Morning Mobility"}], "personal_tasks": []},
+        user_message="Help me build a skincare routine",
+    )
+    assert "GOAL DEVELOPMENT PROTOCOL" in p_prompt
+    assert "Progress Measurement" in p_prompt
+    assert "STRICT PRIVACY" in p_prompt
+    assert "Morning Mobility" in p_prompt
+
+    # 2. Career Mentor v2.0 (opportunity-sufficiency & evidence rules)
+    c_prompt = _build_system_prompt(
+        "career",
+        {"user": {"name": "Ash", "role": "tester"}, "career_goals": [], "coe_hub_14d": {}, "itransform_enrollments": []},
+        user_message="How am I progressing?",
+    )
+    assert "Low activity does not automatically indicate a skill gap" in c_prompt
+    assert "Distinguish skill gaps from opportunity gaps" in c_prompt
+    assert "Role: QA Tester" in c_prompt
+
+    # 3. Teams Advisor v2.0 (explicit Manager -> Project Lead framing)
+    t_prompt = _build_system_prompt(
+        "lead_team_query",
+        {
+            "reviewer_role": "manager",
+            "subject_role": "project_lead",
+            "teammate": {"name": "Hariedh"},
+            "coe_hub_14d": {},
+            "itransform_enrollments": [],
+        },
+        user_message="How is Hariedh doing?",
+    )
+    assert "REVIEWER ROLE: Manager" in t_prompt
+    assert "SUBJECT: Hariedh (Role: Project Lead)" in t_prompt
+    assert "Do not apply Tester-level expectations to Project Leads" in t_prompt
+
+    # 4. Audit Analyst v2.0 + prompt_version stored on generated report
+    assert "STEP 1 — IDENTIFY THE SUBJECT" in AUDIT_REPORT_SYSTEM_PROMPT
+    assert "STEP 4 — COMPARE REVIEW CYCLES" in AUDIT_REPORT_SYSTEM_PROMPT
+    _onboard_ash(client)
+    lead_h = _hdr(MOCK_LEAD_BADARI_ID, "project_lead")
+    audit = client.post(
+        f"/api/teams/{MOCK_TESTER_ASH_ID}/audit-reports/generate",
+        headers=lead_h,
+        json={"force_new_cycle": False},
+    )
+    assert audit.status_code == 201
+    assert audit.json()["report"]["header"]["prompt_version"] == "2.0"
+
+    # 5. Personal Goal Daily Task Generator v2.0
+    g_prompt = build_personal_goal_task_prompt("Learn watercolor sketching")
+    assert "Personal Goal Action Planner" in g_prompt
+    assert "Learn watercolor sketching" in g_prompt
+    assert "offset_days" in g_prompt
+
+
+
 
 
 

@@ -21,6 +21,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from backend.config import get_settings
+from backend.prompts import build_personal_goal_task_prompt
 from backend.models.growth import MoieGoal, MoiePersonalTask
 
 # Concrete domain-aware blueprints (courses, products/gear, milestone goals, and starter tasks)
@@ -243,14 +244,7 @@ def _try_ollama_tasks(goal_title: str) -> Optional[List[Dict[str, Any]]]:
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return None
     settings = get_settings()
-    prompt = (
-        f'Generate exactly 4 concrete, specific, bite-sized daily tasks to help a user reach this personal goal: "{goal_title}".\n'
-        "Include a mix of: (1) an actionable daily routine/practice task, (2) a specific course/lesson to take, "
-        "(3) a product/tool/gear setup task, and (4) a progress tracking or review task.\n"
-        'Return ONLY a valid JSON array of objects with keys "title" (max 95 chars, specific action verb + duration/target), '
-        '"category" (1-2 words like Skincare, Gaming, Course, Products, Nutrition, Fitness, Learning, Focus, Habit), and "offset_days" (0, 1, 2, or 3).\n'
-        "No markdown fences, no extra explanation — JSON array only."
-    )
+    prompt = build_personal_goal_task_prompt(goal_title)
     try:
         with httpx.Client(timeout=20.0) as client:
             resp = client.post(
@@ -273,13 +267,18 @@ def _try_ollama_tasks(goal_title: str) -> Optional[List[Dict[str, Any]]]:
         if not isinstance(parsed, list):
             return None
         cleaned: List[Dict[str, Any]] = []
+        seen_titles: set[str] = set()
         for item in parsed[:4]:
-            if isinstance(item, dict) and item.get("title") and len(str(item["title"]).strip()) >= 8:
+            if isinstance(item, dict) and item.get("title"):
+                title = str(item["title"]).strip()[:95]
+                if len(title) < 8 or title.lower() in seen_titles:
+                    continue
+                seen_titles.add(title.lower())
                 cleaned.append(
                     {
-                        "title": str(item["title"]).strip()[:140],
+                        "title": title,
                         "category": str(item.get("category") or "Habit").strip()[:40],
-                        "offset_days": max(0, min(7, int(item.get("offset_days", 0) or 0))),
+                        "offset_days": max(0, min(3, int(item.get("offset_days", 0) or 0))),
                     }
                 )
         return cleaned if len(cleaned) >= 2 else None

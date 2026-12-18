@@ -29,6 +29,11 @@ from backend.models.chat import MoieMessage, MoieThread
 from backend.models.growth import MoieGoal, MoiePersonalTask, MoieSkillTrack, MoieWeeklyDigest
 from backend.models.itransform import MoieITransformEnrollment
 from backend.models.onboarding import MoieOnboardingProfile
+from backend.prompts import (
+    build_career_system_prompt,
+    build_personal_system_prompt,
+    build_teams_advisor_system_prompt,
+)
 from backend.services.coe_hub_client import coe_hub_client
 from backend.services.onboarding_service import serialize_onboarding_profile
 from backend.services.personal_planner import get_personal_blueprint
@@ -152,6 +157,7 @@ def _build_lead_team_context(
     db: Session,
     teammate_id: UUID,
     coe_project_id: Optional[UUID] = None,
+    reviewer_role: str = "project_lead",
 ) -> Dict[str, Any]:
     """Strictly Career + COE Hub + Digests — ZERO personal data ever queried."""
     q = db.query(MoieOnboardingProfile).filter(MoieOnboardingProfile.tester_id == teammate_id)
@@ -182,6 +188,8 @@ def _build_lead_team_context(
 
     return {
         "scope": "lead_team_query",
+        "reviewer_role": reviewer_role,
+        "subject_role": (profile.subject_role if profile and profile.subject_role else "tester"),
         "teammate": coe_ctx.get("user", {"id": str(teammate_id)}),
         "onboarding_profile": serialize_onboarding_profile(profile) if profile else None,
         "feedback_history": [
@@ -289,40 +297,14 @@ def _is_personal_goal_or_skill_query(user_message: str) -> bool:
 def _build_system_prompt(scope: str, ctx: Dict[str, Any], user_message: str = "") -> str:
     if scope == "personal":
         name = ctx["user"]["name"]
-        goals = ctx.get("personal_goals") or []
-        tasks = ctx.get("personal_tasks") or []
-        extra = ""
-        if goals or tasks:
-            goals_str = ", ".join(g["title"] for g in goals[:5]) or "none"
-            tasks_str = ", ".join(t["title"] for t in tasks[:5] if not t["is_completed"]) or "none"
-            extra = f"\n(Background context — only mention if relevant: user's saved goals: {goals_str}; open checklist items: {tasks_str}.)"
-
-        blueprint_guide = ""
-        if _is_personal_goal_or_skill_query(user_message):
-            bp = get_personal_blueprint(user_message)
-            blueprint_guide = (
-                "\n\nREFERENCE GUIDE FOR THIS TOPIC (weave these specifics naturally into your answer — do NOT skip any of the 4 sections):\n"
-                f"- Goals to Achieve: {'; '.join(bp['goals'])}\n"
-                f"- Courses & Learning Resources: {'; '.join(bp['courses'])}\n"
-                f"- Products / Tools / Gear: {'; '.join(bp['products'])}\n"
-                f"- Actionable Tasks: {'; '.join(t['title'] for t in bp['tasks'])}"
-            )
-
-        return (
-            f"You are MOiE, {name}'s warm, proactive AI friend and personal mentor (like ChatGPT). "
-            "Talk freely and naturally like a supportive, knowledgeable friend on any topic.\n"
-            "IMPORTANT STYLE RULES:\n"
-            "- If the user just says 'hi' or chats casually, reply warmly in 1-2 short friendly sentences.\n"
-            "- Whenever the user wants to build a routine, develop a skill, or reach a goal (e.g., skincare routine, gaming skill, fitness, nutrition, learning a hobby), "
-            "BE PROACTIVE and give a complete, well-structured action plan covering ALL 4 sections clearly with Markdown headings/bullets:\n"
-            "  1. **Goals to Achieve** (2-3 clear milestones)\n"
-            "  2. **Recommended Courses & Guides** (specific courses, playlists, or training tracks)\n"
-            "  3. **Recommended Products / Tools / Gear** (specific product types, ingredients, or gear essentials)\n"
-            "  4. **Tasks to Follow** (3-4 concrete daily/weekly action steps with exact durations)\n"
-            "- DO NOT deflect or ask the user open-ended questions like 'What do you want to try?' or 'Which resonates with you?' — "
-            "give specific, practical suggestions right away and finish every sentence cleanly.\n"
-            "- NEVER announce 'this is your 100% private space' or recite '0/0 tasks' unless asked."
-            f"{extra}{blueprint_guide}"
+        goals = [g["title"] for g in (ctx.get("personal_goals") or []) if g.get("title")]
+        open_tasks = [t["title"] for t in (ctx.get("personal_tasks") or []) if not t.get("is_completed") and t.get("title")]
+        blueprint = get_personal_blueprint(user_message) if _is_personal_goal_or_skill_query(user_message) else None
+        return build_personal_system_prompt(
+            user_name=name,
+            saved_goals=goals,
+            open_tasks=open_tasks,
+            blueprint=blueprint,
         )
 
     if scope == "lead_team_query":
@@ -333,15 +315,17 @@ def _build_system_prompt(scope: str, ctx: Dict[str, Any], user_message: str = ""
             ctx.get("onboarding_profile"),
             ctx.get("itransform_enrollments") or [],
         )
-        return (
-            f"You are MOiE LeadTeamsAdvisor, a sharp QA leadership assistant (like ChatGPT) answering a Project Lead's "
-            f"question about teammate {t_name}. Ground every point strictly in the live COE Hub career telemetry below. "
-            "You NEVER have access to personal chats or goals. Be concise, constructive, and actionable.\n\n"
-            f"LIVE COE HUB TELEMETRY FOR {t_name}:\n{brief}"
+        return build_teams_advisor_system_prompt(
+            reviewer_role=str(ctx.get("reviewer_role") or "project_lead"),
+            subject_name=t_name,
+            subject_role=str(ctx.get("subject_role") or (ctx.get("onboarding_profile") or {}).get("subject_role") or "tester"),
+            coe_hub_brief=brief,
         )
 
-    # TesterCareerMentor
-    name = ctx["user"]["name"]
+    # Career Mentor (Tester, Project Lead, or Manager)
+    user_info = ctx.get("user") or {}
+    name = user_info.get("name", "User")
+    user_role = str(user_info.get("role") or "tester")
     brief = _format_coe_hub_brief(
         ctx.get("coe_hub_14d") or {},
         ctx.get("onboarding_profile"),
@@ -349,15 +333,11 @@ def _build_system_prompt(scope: str, ctx: Dict[str, Any], user_message: str = ""
     )
     c_goals = ctx.get("career_goals") or []
     goals_str = ", ".join(f"{g['title']} ({g['progress_pct']}%)" for g in c_goals[:4]) or "none yet"
-    return (
-        f"You are MOiE, {name}'s smart, work-aware QA Career Mentor (like ChatGPT). "
-        "Talk naturally and directly answer what the user asks, grounding your coaching and career goal "
-        "suggestions in their REAL COE Hub activity below. "
-        "RULES: Do NOT mechanically restate every field or repeat raw tags. Keep your response tight, complete, "
-        "and easy to read (1 brief intro sentence, 3-4 punchy actionable bullets highlighting top priorities and "
-        "measurable career goals, and 1 short follow-up question). Always finish your last sentence completely.\n\n"
-        f"CURRENT CAREER GOALS: {goals_str}\n"
-        f"LIVE COE HUB ACTIVITY:\n{brief}"
+    return build_career_system_prompt(
+        user_name=name,
+        user_role=user_role,
+        career_goals_summary=goals_str,
+        coe_hub_brief=brief,
     )
 
 
@@ -667,7 +647,12 @@ def _prepare_prompt_and_history(
     elif thread.scope == "lead_team_query":
         if not thread.subject_user_id:
             raise ValueError("lead_team_query thread requires subject_user_id")
-        ctx = _build_lead_team_context(db, thread.subject_user_id, coe_project_id=thread.coe_project_id)
+        ctx = _build_lead_team_context(
+            db,
+            thread.subject_user_id,
+            coe_project_id=thread.coe_project_id,
+            reviewer_role=current_user.role,
+        )
     else:
         ctx = _build_career_context(db, current_user, coe_project_id=thread.coe_project_id)
 
