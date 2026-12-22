@@ -254,7 +254,7 @@ def _try_ollama_tasks(goal_title: str) -> Optional[List[Dict[str, Any]]]:
                     "keep_alive": "30m",
                     "messages": [{"role": "user", "content": prompt}],
                     "stream": False,
-                    "options": {"temperature": 0.4, "num_predict": 320},
+                    "options": {"temperature": 0.4, "num_predict": 320, "num_ctx": 4096},
                 },
             )
         if resp.status_code != 200:

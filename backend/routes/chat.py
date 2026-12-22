@@ -453,6 +453,9 @@ def post_message_stream(
             content=final_payload["content"],
             context_snapshot={
                 "scope": final_payload["context"].get("scope"),
+                "response_source": final_payload["context"].get("response_source"),
+                "ai_generated": final_payload["context"].get("ai_generated"),
+                "model_name": final_payload["context"].get("model_name"),
                 "created_items": final_payload["created_items"],
                 "generated_at": datetime.now(timezone.utc).isoformat(),
             },

@@ -41,8 +41,8 @@ class Settings(BaseSettings):
 
     # Local LLM (Ollama)
     OLLAMA_BASE_URL: str = "http://localhost:11434"
-    OLLAMA_CHAT_MODEL: str = "llama3.2:1b"
-    OLLAMA_FAST_MODEL: str = "llama3.2:1b"
+    OLLAMA_CHAT_MODEL: str = "qwen2.5:3b"
+    OLLAMA_FAST_MODEL: str = "qwen2.5:3b"
     OLLAMA_EMBED_MODEL: str = "nomic-embed-text:latest"
 
     # Timezone

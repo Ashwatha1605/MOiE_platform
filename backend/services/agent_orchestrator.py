@@ -14,8 +14,11 @@ Features:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+
+logger = logging.getLogger(__name__)
 from datetime import date, timedelta
 from typing import Any, Dict, Generator, List, Optional, Tuple
 from uuid import UUID
@@ -28,7 +31,7 @@ from backend.config import get_settings
 from backend.models.chat import MoieMessage, MoieThread
 from backend.models.growth import MoieGoal, MoiePersonalTask, MoieSkillTrack, MoieWeeklyDigest
 from backend.models.itransform import MoieITransformEnrollment
-from backend.models.onboarding import MoieOnboardingProfile
+from backend.models.onboarding import MoieOnboardingProfile, MoieProjectSync
 from backend.prompts import (
     build_career_system_prompt,
     build_personal_system_prompt,
@@ -89,13 +92,38 @@ def _build_career_context(
     latest_cycle = (
         profile.feedback_cycles[-1] if profile and profile.feedback_cycles else None
     )
+    proj_id = profile.coe_project_id if profile else coe_project_id
+    proj_row = (
+        db.query(MoieProjectSync).filter(MoieProjectSync.coe_project_id == proj_id).first()
+        if proj_id
+        else None
+    )
+    project_info = (
+        {
+            "name": proj_row.name,
+            "code": proj_row.code,
+            "project_skills": proj_row.project_skills or [],
+        }
+        if proj_row
+        else None
+    )
 
     return {
         "scope": "career",
         "user": {"name": user.name, "role": user.role},
-        "coe_project_id": str(profile.coe_project_id) if profile else (str(coe_project_id) if coe_project_id else None),
+        "coe_project_id": str(proj_id) if proj_id else None,
+        "project_info": project_info,
         "onboarding_profile": serialize_onboarding_profile(profile) if profile else None,
         "latest_15d_deltas": latest_cycle.delta_scores_json if latest_cycle else {},
+        "feedback_history": [
+            {
+                "cycle_number": c.cycle_number,
+                "status": c.status,
+                "improvement_notes": c.improvement_notes,
+                "next_15d_focus": c.next_15d_focus,
+            }
+            for c in (profile.feedback_cycles if profile else [])
+        ],
         "coe_hub_14d": coe_ctx,
         "career_tracks": [
             {"track_name": t.track_name, "progress_pct": t.progress_pct, "level": t.level_label}
@@ -166,6 +194,23 @@ def _build_lead_team_context(
     profile = q.order_by(MoieOnboardingProfile.updated_at.desc()).first()
 
     proj_id = profile.coe_project_id if profile else coe_project_id
+    proj_row = (
+        db.query(MoieProjectSync).filter(MoieProjectSync.coe_project_id == proj_id).first()
+        if proj_id
+        else None
+    )
+    project_info = (
+        {
+            "name": proj_row.name,
+            "code": proj_row.code,
+            "project_skills": proj_row.project_skills or [],
+        }
+        if proj_row
+        else None
+    )
+    latest_cycle = (
+        profile.feedback_cycles[-1] if profile and profile.feedback_cycles else None
+    )
     coe_ctx = coe_hub_client.get_user_context(teammate_id, days=14, project_id=proj_id)
 
     digests = (
@@ -190,8 +235,10 @@ def _build_lead_team_context(
         "scope": "lead_team_query",
         "reviewer_role": reviewer_role,
         "subject_role": (profile.subject_role if profile and profile.subject_role else "tester"),
+        "project_info": project_info,
         "teammate": coe_ctx.get("user", {"id": str(teammate_id)}),
         "onboarding_profile": serialize_onboarding_profile(profile) if profile else None,
+        "latest_15d_deltas": latest_cycle.delta_scores_json if latest_cycle else {},
         "feedback_history": [
             {
                 "cycle_number": c.cycle_number,
@@ -228,18 +275,28 @@ def _build_lead_team_context(
 
 # ── Compact Human-Readable Prompt Formatting (Fast + High-Quality for 1B-8B LLMs) ──
 
-def _format_coe_hub_brief(coe: Dict[str, Any], profile: Optional[Dict[str, Any]], courses: List[Dict[str, Any]]) -> str:
+def _format_coe_hub_brief(coe: Dict[str, Any], courses: List[Dict[str, Any]]) -> str:
+    """Format strictly verified COE Hub work telemetry + iTransform course progress.
+
+    Deterministically separates PENDING/OPEN tasks from ALREADY COMPLETED tasks and
+    incomplete vs completed iTransform courses so even small local LLMs never misclassify
+    completed work as pending.
+    """
     tasks = coe.get("tasks", {})
     tsum = tasks.get("summary", {})
-    task_lines = []
-    for t in (tasks.get("items") or [])[:5]:
+    pending_lines: List[str] = []
+    completed_lines: List[str] = []
+    for t in (tasks.get("items") or [])[:8]:
         summary = str(t.get("change_summary") or "").strip()
-        status = str(t.get("status") or "pending").replace("_", " ")
+        status = str(t.get("status") or "pending").lower()
         growth = str(t.get("growth_note") or "").strip()
-        line = f"  - {summary} [{status}]"
+        line = f"  - {summary}"
         if growth:
-            line += f" — growth focus: {growth}"
-        task_lines.append(line)
+            line += f" (growth focus: {growth})"
+        if status in ("submitted", "completed", "approved"):
+            completed_lines.append(f"{line} [DONE]")
+        else:
+            pending_lines.append(f"{line} [{status.replace('_', ' ').upper()}]")
 
     dsrs = coe.get("dsrs", {})
     dsr_recent = (dsrs.get("recent") or [])[:2]
@@ -251,15 +308,23 @@ def _format_coe_hub_brief(coe: Dict[str, Any], profile: Optional[Dict[str, Any]]
     bugs = coe.get("bugs", {})
     ts = coe.get("testsmith", {})
     blockers = [b.get("blocker_details") for b in (coe.get("checkpoints", {}).get("recent_blockers") or [])[:3] if b.get("blocker_details")]
-    skills_map = (profile or {}).get("technical_skills_json") or {}
-    skill_gaps = [f"{k} ({v}/5)" for k, v in skills_map.items() if isinstance(v, (int, float)) and v <= 2]
-    focus_tags = (profile or {}).get("growth_focus_tags") or []
-    lead_notes = (profile or {}).get("lead_notes") or ""
-    course_lines = [f"  - {c['title']} ({c['progress_pct']}% done)" for c in courses[:3]]
+    incomplete_courses = [
+        f"  - {c['title']} ({c['progress_pct']}% done)"
+        for c in courses
+        if int(c.get("progress_pct") or 0) < 100
+    ][:3]
+    completed_courses = [
+        f"  - {c['title']} (100% COMPLETED)"
+        for c in courses
+        if int(c.get("progress_pct") or 0) >= 100
+    ][:2]
 
     parts = [
         f"Work Summary (last 14 days): {tsum.get('submitted', 0)} of {tsum.get('total', 0)} tasks completed, {tsum.get('in_progress', 0)} in progress, {tsum.get('pending', 0)} pending.",
-        "Assigned Tasks:\n" + ("\n".join(task_lines) if task_lines else "  - No tasks assigned yet"),
+        f"PENDING / OPEN TASKS ({len(pending_lines)} — focus here):\n"
+        + ("\n".join(pending_lines) if pending_lines else "  - None! All assigned COE Hub tasks are completed."),
+        f"ALREADY COMPLETED TASKS ({len(completed_lines)} — DONE, do NOT list as pending):\n"
+        + ("\n".join(completed_lines) if completed_lines else "  - None yet"),
         f"Daily Reporting: {dsrs.get('streak_days', 0)}-day DSR streak ({dsrs.get('submitted_count', 0)} reports submitted).",
     ]
     if dsr_lines:
@@ -269,14 +334,10 @@ def _format_coe_hub_brief(coe: Dict[str, Any], profile: Optional[Dict[str, Any]]
     )
     if blockers:
         parts.append(f"Reported Blockers: {'; '.join(str(b) for b in blockers)}")
-    if skill_gaps:
-        parts.append(f"Key Skill Gaps: {', '.join(skill_gaps)}")
-    if focus_tags:
-        parts.append(f"30-60 Day Growth Focus: {', '.join(focus_tags)}")
-    if lead_notes:
-        parts.append(f"Lead Coaching Notes: {lead_notes[:260]}")
-    if course_lines:
-        parts.append("Recommended iTransform Courses:\n" + "\n".join(course_lines))
+    if incomplete_courses:
+        parts.append("INCOMPLETE iTransform Courses:\n" + "\n".join(incomplete_courses))
+    if completed_courses:
+        parts.append("COMPLETED iTransform Courses (do NOT suggest redoing):\n" + "\n".join(completed_courses))
     return "\n".join(parts)
 
 
@@ -299,12 +360,15 @@ def _build_system_prompt(scope: str, ctx: Dict[str, Any], user_message: str = ""
         name = ctx["user"]["name"]
         goals = [g["title"] for g in (ctx.get("personal_goals") or []) if g.get("title")]
         open_tasks = [t["title"] for t in (ctx.get("personal_tasks") or []) if not t.get("is_completed") and t.get("title")]
+        p_tracks = ctx.get("personal_tracks") or []
         blueprint = get_personal_blueprint(user_message) if _is_personal_goal_or_skill_query(user_message) else None
         return build_personal_system_prompt(
             user_name=name,
             saved_goals=goals,
             open_tasks=open_tasks,
+            personal_tracks=p_tracks,
             blueprint=blueprint,
+            user_message=user_message,
         )
 
     if scope == "lead_team_query":
@@ -312,7 +376,6 @@ def _build_system_prompt(scope: str, ctx: Dict[str, Any], user_message: str = ""
         t_name = tm.get("name", "Teammate")
         brief = _format_coe_hub_brief(
             ctx.get("coe_hub_14d") or {},
-            ctx.get("onboarding_profile"),
             ctx.get("itransform_enrollments") or [],
         )
         return build_teams_advisor_system_prompt(
@@ -320,6 +383,10 @@ def _build_system_prompt(scope: str, ctx: Dict[str, Any], user_message: str = ""
             subject_name=t_name,
             subject_role=str(ctx.get("subject_role") or (ctx.get("onboarding_profile") or {}).get("subject_role") or "tester"),
             coe_hub_brief=brief,
+            onboarding_profile=ctx.get("onboarding_profile"),
+            project_info=ctx.get("project_info"),
+            latest_15d_deltas=ctx.get("latest_15d_deltas"),
+            feedback_history=ctx.get("feedback_history"),
         )
 
     # Career Mentor (Tester, Project Lead, or Manager)
@@ -328,7 +395,6 @@ def _build_system_prompt(scope: str, ctx: Dict[str, Any], user_message: str = ""
     user_role = str(user_info.get("role") or "tester")
     brief = _format_coe_hub_brief(
         ctx.get("coe_hub_14d") or {},
-        ctx.get("onboarding_profile"),
         ctx.get("itransform_enrollments") or [],
     )
     c_goals = ctx.get("career_goals") or []
@@ -338,6 +404,12 @@ def _build_system_prompt(scope: str, ctx: Dict[str, Any], user_message: str = ""
         user_role=user_role,
         career_goals_summary=goals_str,
         coe_hub_brief=brief,
+        onboarding_profile=ctx.get("onboarding_profile"),
+        project_info=ctx.get("project_info"),
+        latest_15d_deltas=ctx.get("latest_15d_deltas"),
+        feedback_history=ctx.get("feedback_history"),
+        is_first_message=bool(ctx.get("is_first_message")),
+        user_message=user_message,
     )
 
 
@@ -372,11 +444,22 @@ def _extract_concrete_ideas(reply_text: str, user_message: str, scope: str, ctx:
         if m2:
             bullets.append(m2.group(1))
 
+    _GENERIC_LABELS = {
+        "current sprint progress",
+        "top work priority",
+        "career growth goal",
+        "itransform upskilling",
+        "daily reporting",
+        "quality telemetry",
+        "work summary",
+        "recommended next steps",
+        "next steps",
+    }
     clean_ideas: List[str] = []
     seen = set()
     for b in bullets:
         cleaned = _clean_title(b, max_len=68)
-        if len(cleaned) >= 5 and cleaned.lower() not in seen:
+        if len(cleaned) >= 5 and cleaned.lower() not in seen and cleaned.lower() not in _GENERIC_LABELS:
             seen.add(cleaned.lower())
             clean_ideas.append(cleaned)
 
@@ -610,7 +693,10 @@ def _conversational_fallback(scope: str, user_message: str, ctx: Dict[str, Any])
     if focus:
         lines.append(f"- **Career Growth Goal**: Build measurable depth in **{', '.join(focus[:2])}** over the next 30 days.")
     if courses:
-        lines.append(f"- **iTransform Upskilling**: Make progress on *{courses[0]['title']}* (`{courses[0]['progress_pct']}%` done).")
+        incomplete_courses = [c for c in courses if int(c.get("progress_pct") or 0) < 100]
+        if incomplete_courses:
+            c0 = incomplete_courses[0]
+            lines.append(f"- **iTransform Upskilling**: Make progress on *{c0['title']}* (`{c0['progress_pct']}%` done).")
     lines.append("\nWant me to save any of these as a **Career Goal** or **Stretch Task**? Just say *\"Create a career goal for...\"* or click a chip below!")
     return "\n".join(lines)
 
@@ -639,8 +725,8 @@ def _prepare_prompt_and_history(
             or "reflection on your note: keep your routine sustainable" in normalized
         ):
             continue
-        history.append({"role": "assistant" if m.sender == "assistant" else "user", "content": m.content})
-    history = history[-8:]
+        history.append({"role": "assistant" if m.sender == "assistant" else "user", "content": (m.content or "")[:500]})
+    history = history[-4:]
 
     if thread.scope == "personal":
         ctx = _build_personal_context(db, current_user)
@@ -656,6 +742,7 @@ def _prepare_prompt_and_history(
     else:
         ctx = _build_career_context(db, current_user, coe_project_id=thread.coe_project_id)
 
+    ctx["is_first_message"] = len(history) == 0
     system_prompt = _build_system_prompt(thread.scope, ctx, user_message=user_message)
     return system_prompt, history, ctx
 
@@ -666,7 +753,7 @@ def _call_ollama_sync(system_prompt: str, history: List[Dict[str, str]], user_me
     settings = get_settings()
     messages = [{"role": "system", "content": system_prompt}, *history, {"role": "user", "content": user_message}]
     try:
-        with httpx.Client(timeout=75.0) as client:
+        with httpx.Client(timeout=httpx.Timeout(connect=5.0, read=180.0, write=10.0, pool=5.0)) as client:
             resp = client.post(
                 f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/chat",
                 json={
@@ -674,15 +761,16 @@ def _call_ollama_sync(system_prompt: str, history: List[Dict[str, str]], user_me
                     "keep_alive": "30m",
                     "messages": messages,
                     "stream": False,
-                    "options": {"temperature": 0.6, "num_predict": 1024},
+                    "options": {"temperature": 0.4, "num_predict": 512, "num_ctx": 3072},
                 },
             )
         if resp.status_code == 200:
             text = (resp.json().get("message") or {}).get("content", "").strip()
             if text:
                 return text
-    except Exception:
-        return None
+        logger.warning("Ollama sync call returned status %s for model %s", resp.status_code, settings.OLLAMA_CHAT_MODEL)
+    except Exception as exc:
+        logger.warning("Ollama sync call failed (%s) — using fallback", exc)
     return None
 
 
@@ -695,6 +783,9 @@ def generate_mentor_reply(
     """Non-streaming reply generator (used by POST /messages and tests)."""
     system_prompt, history, ctx = _prepare_prompt_and_history(db, thread, current_user, user_message=user_message)
     llm_reply = _call_ollama_sync(system_prompt, history, user_message)
+    ctx["ai_generated"] = bool(llm_reply)
+    ctx["response_source"] = "ollama_live" if llm_reply else "offline_fallback"
+    ctx["model_name"] = get_settings().OLLAMA_CHAT_MODEL if llm_reply else "fallback"
     reply_text = llm_reply or _conversational_fallback(thread.scope, user_message, ctx)
     suggested_actions, auto_specs = _extract_concrete_ideas(reply_text, user_message, thread.scope, ctx)
     created_items = _apply_auto_actions(db, current_user, auto_specs)
@@ -719,7 +810,7 @@ def stream_mentor_tokens(
             {"role": "user", "content": user_message},
         ]
         try:
-            with httpx.Client(timeout=httpx.Timeout(connect=5.0, read=75.0, write=10.0, pool=5.0)) as client:
+            with httpx.Client(timeout=httpx.Timeout(connect=5.0, read=180.0, write=10.0, pool=5.0)) as client:
                 with client.stream(
                     "POST",
                     f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/chat",
@@ -728,7 +819,7 @@ def stream_mentor_tokens(
                         "keep_alive": "30m",
                         "messages": messages,
                         "stream": True,
-                        "options": {"temperature": 0.6, "num_predict": 1024},
+                        "options": {"temperature": 0.4, "num_predict": 512, "num_ctx": 3072},
                     },
                 ) as resp:
                     if resp.status_code == 200:
@@ -745,9 +836,15 @@ def stream_mentor_tokens(
                                 yield {"type": "token", "token": token}
                             if chunk.get("done"):
                                 break
-        except Exception:
-            pass
+                    else:
+                        logger.warning("Ollama stream returned status %s for model %s", resp.status_code, settings.OLLAMA_CHAT_MODEL)
+        except Exception as exc:
+            logger.warning("Ollama stream failed (%s) — using fallback", exc)
 
+    ai_generated = bool(full_chunks)
+    ctx["ai_generated"] = ai_generated
+    ctx["response_source"] = "ollama_live" if ai_generated else "offline_fallback"
+    ctx["model_name"] = get_settings().OLLAMA_CHAT_MODEL if ai_generated else "fallback"
     if not full_chunks:
         fallback = _conversational_fallback(thread.scope, user_message, ctx)
         full_chunks.append(fallback)

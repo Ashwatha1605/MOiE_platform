@@ -486,7 +486,8 @@ def test_15day_audit_report_generation_deltas_and_privacy_wall(client, test_db):
     assert len(c2["comparison"]["improved"]) >= 2
     assert any(x["key"] == "domain_knowledge_pct" for x in c2["comparison"]["decreased"])
 
-    # 5. Printable white-paper HTML document renders all Sections A-J + Improved/Decreased and leaks ZERO personal info
+    # 5. Printable white-paper HTML document renders exact streamlined Sections 2–10 + Improved/Decreased,
+    #    excludes removed sections (Section B, Demonstrated Strengths, Potential), and leaks ZERO personal info.
     doc_resp = client.get(
         f"/api/teams/{MOCK_TESTER_ASH_ID}/audit-reports/{c2['id']}/document",
         headers=lead_h,
@@ -494,11 +495,31 @@ def test_15day_audit_report_generation_deltas_and_privacy_wall(client, test_db):
     assert doc_resp.status_code == 200
     assert "text/html" in doc_resp.headers["content-type"]
     html_text = doc_resp.text
-    assert "SECTION A" in html_text
-    assert "SECTION J" in html_text
-    assert "MANAGER ATTENTION REQUIRED" in html_text
-    assert "What Improved" in html_text
-    assert "What Decreased" in html_text
+    for required in (
+        "Assigned Mentoring Agent:",
+        "Audit Generation Date:",
+        "Evidence Coverage:",
+        "2. INTERACTION AND ENGAGEMENT ANALYSIS",
+        "3.3 Competency Maturity Matrix",
+        "Application of AI skills",
+        "4.1 Task Progress and Accountability",
+        "5. INNOVATION AND PRODUCT CONTRIBUTION",
+        "6.1 Learning and Practical Application",
+        "7.1 Effectiveness of Mentoring",
+        "7.2 Mentoring Improvement Opportunities",
+        "8.2 Development Opportunities",
+        "8.3 Execution and Engagement Risks",
+        "9.3 Development Action Plan",
+        "10.1 Overall Assessment",
+        "10.2 Manager Attention Required",
+        "What Improved",
+        "What Decreased",
+    ):
+        assert required in html_text, f"Missing required section: {required}"
+    # Excluded sections must NOT appear
+    assert "MENTORING GUIDANCE ADOPTION" not in html_text
+    assert "Demonstrated Strengths" not in html_text
+    assert "<b>Potential:</b>" not in html_text
     assert "guitar" not in html_text.lower()
     assert "ukulele" not in html_text.lower()
 
@@ -808,36 +829,109 @@ def test_coe_hub_native_manager_enrichment_syncs_exact_managed_leads(test_db, mo
 
 
 def test_v2_system_prompts_and_role_framing(client):
-    """Verify Version 2.0 centralized prompts are wired across all 5 agent touchpoints
-    with role-aware Manager/Lead framing, evidence rules, and report prompt_version tagging.
+    """Verify Version 3.0 generalized onboarding-personalized prompts are wired across all
+    5 agent touchpoints: zero hardcoded personal names, all 13 onboarding dimensions +
+    adaptive directives + 30-60-90 phase + 15-day deltas, strict Personal privacy wall,
+    role-aware Manager/Lead framing, kickoff hint, and report prompt_version tagging.
     """
-    from backend.prompts import AUDIT_REPORT_SYSTEM_PROMPT, PROMPT_VERSION, build_personal_goal_task_prompt
+    from backend.prompts import (
+        AUDIT_REPORT_SYSTEM_PROMPT,
+        CAREER_MENTOR_SYSTEM_PROMPT,
+        PERSONAL_GROWTH_COACH_SYSTEM_PROMPT,
+        PROMPT_VERSION,
+        TEAMS_ADVISOR_SYSTEM_PROMPT,
+        build_personal_goal_task_prompt,
+    )
     from backend.services.agent_orchestrator import _build_system_prompt
 
-    assert PROMPT_VERSION == "2.0"
+    assert PROMPT_VERSION == "3.1"
 
-    # 1. Personal Growth Coach v2.0
+    # Generalized templates must never hardcode a single individual's identity
+    for tmpl in (
+        PERSONAL_GROWTH_COACH_SYSTEM_PROMPT,
+        CAREER_MENTOR_SYSTEM_PROMPT,
+        TEAMS_ADVISOR_SYSTEM_PROMPT,
+        AUDIT_REPORT_SYSTEM_PROMPT,
+    ):
+        assert "ashwatha" not in tmpl.lower()
+        assert "sampath" not in tmpl.lower()
+
+    # 1. Personal Growth Coach v3.0 (100% isolated from onboarding/lead notes)
     p_prompt = _build_system_prompt(
         "personal",
-        {"user": {"name": "Ash"}, "personal_goals": [{"title": "Morning Mobility"}], "personal_tasks": []},
+        {
+            "user": {"name": "Ash"},
+            "personal_goals": [{"title": "Morning Mobility"}],
+            "personal_tasks": [],
+            "personal_tracks": [{"track_name": "Consistency", "progress_pct": 60}],
+            "onboarding_profile": {"lead_notes": "SECRET_LEAD_NOTE_DO_NOT_LEAK"},
+        },
         user_message="Help me build a skincare routine",
     )
     assert "GOAL DEVELOPMENT PROTOCOL" in p_prompt
     assert "Progress Measurement" in p_prompt
     assert "STRICT PRIVACY" in p_prompt
     assert "Morning Mobility" in p_prompt
+    assert "Consistency (60%)" in p_prompt
+    assert "SECRET_LEAD_NOTE_DO_NOT_LEAK" not in p_prompt
 
-    # 2. Career Mentor v2.0 (opportunity-sufficiency & evidence rules)
+    # 2. Career Mentor v3.0 (all 13 onboarding dims + adaptive directives + 30-60-90 + deltas + kickoff)
+    sample_profile = {
+        "subject_role": "tester",
+        "experience_tier": "intermediate",
+        "productivity_baseline_pct": 60,
+        "productivity_target_pct": 85,
+        "proactiveness_score": 4,
+        "communication_score": 2,
+        "team_bonding_score": 4,
+        "domain_knowledge_pct": 78,
+        "bug_quality_score": 5,
+        "time_reliability_score": 4,
+        "adaptability_score": 4,
+        "technical_skills_json": {"API Testing": 5, "SQL": 3, "Playwright Automation": 2},
+        "learning_styles": ["hands_on_labs", "pair_testing"],
+        "growth_focus_tags": ["Playwright Automation", "Executive Updates"],
+        "lead_notes": "Strong root-cause analysis; coach structured stakeholder updates.",
+        "initialized_at": "2026-12-01T00:00:00+00:00",
+    }
+    sample_project = {
+        "name": "AI Development",
+        "code": "AIDEV",
+        "project_skills": [{"name": "API Testing"}, {"name": "Playwright Automation"}],
+    }
+    sample_deltas = {
+        "communication_score": {"before": 2, "after": 3, "delta": 1},
+        "technical_skills_json": {"Playwright Automation": {"before": 1, "after": 2, "delta": 1}},
+    }
     c_prompt = _build_system_prompt(
         "career",
-        {"user": {"name": "Ash", "role": "tester"}, "career_goals": [], "coe_hub_14d": {}, "itransform_enrollments": []},
-        user_message="How am I progressing?",
+        {
+            "user": {"name": "Ash", "role": "tester"},
+            "career_goals": [],
+            "coe_hub_14d": {},
+            "itransform_enrollments": [],
+            "onboarding_profile": sample_profile,
+            "project_info": sample_project,
+            "latest_15d_deltas": sample_deltas,
+            "is_first_message": True,
+        },
+        user_message="Hi, let's get started!",
     )
-    assert "Low activity does not automatically indicate a skill gap" in c_prompt
-    assert "Distinguish skill gaps from opportunity gaps" in c_prompt
+    assert "low activity does not automatically indicate a skill gap" in c_prompt.lower()
+    assert "distinguish skill gaps from opportunity gaps" in c_prompt.lower()
     assert "Role: QA Tester" in c_prompt
+    assert "30–60–90 Day Phase:" in c_prompt
+    assert "Skill Strengths (4–5/5): API Testing (5/5)" in c_prompt
+    assert "Priority Skill Gaps (1–2/5): Playwright Automation (2/5)" in c_prompt
+    assert "Hands-On Labs" in c_prompt
+    assert "Pair Testing" in c_prompt
+    assert "Communication (developing):" in c_prompt
+    assert "Playwright Automation: 1→2 (↑+1)" in c_prompt
+    assert "Strong root-cause analysis" in c_prompt
+    assert "AI Development (AIDEV)" in c_prompt
+    assert "FIRST INTERACTION HINT:" in c_prompt
 
-    # 3. Teams Advisor v2.0 (explicit Manager -> Project Lead framing)
+    # 3. Teams Advisor v3.0 (explicit Manager -> Project Lead framing + 13-dim profile)
     t_prompt = _build_system_prompt(
         "lead_team_query",
         {
@@ -846,16 +940,24 @@ def test_v2_system_prompts_and_role_framing(client):
             "teammate": {"name": "Hariedh"},
             "coe_hub_14d": {},
             "itransform_enrollments": [],
+            "onboarding_profile": {**sample_profile, "subject_role": "project_lead"},
+            "project_info": sample_project,
+            "latest_15d_deltas": sample_deltas,
         },
         user_message="How is Hariedh doing?",
     )
     assert "REVIEWER ROLE: Manager" in t_prompt
     assert "SUBJECT: Hariedh (Role: Project Lead)" in t_prompt
     assert "Do not apply Tester-level expectations to Project Leads" in t_prompt
+    assert "SUBJECT ONBOARDING PERSONALIZATION PROFILE:" in t_prompt
+    assert "Manager Coaching Notes" in t_prompt
 
-    # 4. Audit Analyst v2.0 + prompt_version stored on generated report
-    assert "STEP 1 — IDENTIFY THE SUBJECT" in AUDIT_REPORT_SYSTEM_PROMPT
-    assert "STEP 4 — COMPARE REVIEW CYCLES" in AUDIT_REPORT_SYSTEM_PROMPT
+    # 4. Streamlined Audit Auditor v3.1 + prompt_version stored on generated report
+    assert "1. ROLE, OBJECTIVE AND REPORTING SCOPE" in AUDIT_REPORT_SYSTEM_PROMPT
+    assert "3.3 Competency Maturity Matrix" in AUDIT_REPORT_SYSTEM_PROMPT
+    assert "4.1 Task Progress and Accountability" in AUDIT_REPORT_SYSTEM_PROMPT
+    assert "13. REPORTING CONSISTENCY" in AUDIT_REPORT_SYSTEM_PROMPT
+    assert "MENTORING GUIDANCE ADOPTION" not in AUDIT_REPORT_SYSTEM_PROMPT
     _onboard_ash(client)
     lead_h = _hdr(MOCK_LEAD_BADARI_ID, "project_lead")
     audit = client.post(
@@ -864,9 +966,44 @@ def test_v2_system_prompts_and_role_framing(client):
         json={"force_new_cycle": False},
     )
     assert audit.status_code == 201
-    assert audit.json()["report"]["header"]["prompt_version"] == "2.0"
+    assert audit.json()["report"]["header"]["prompt_version"] == "3.1"
+    assert "section_b" not in audit.json()["report"]
+    assert "section_2" in audit.json()["report"]
+    assert "section_10" in audit.json()["report"]
 
-    # 5. Personal Goal Daily Task Generator v2.0
+    # Legacy pre-v3.1 saved report HTML export must still populate Sections 2–10 cleanly
+    from backend.models.growth import MoieAuditReport
+    from backend.services.audit_report_service import render_audit_report_html
+
+    legacy_row = MoieAuditReport(
+        user_id=MOCK_TESTER_ASH_ID,
+        coe_project_id=MOCK_PROJECT_AIDEV_ID,
+        onboarding_profile_id=MOCK_TESTER_ASH_ID,
+        cycle_number=99,
+        period_start=date.today() - timedelta(days=14),
+        period_end=date.today(),
+        overall_assessment="Steady Progress",
+        report_json={
+            "header": {"title": "Legacy Audit", "trainee_name": "Ash", "project_name": "AIDEV", "project_code": "AIDEV", "cycle_number": 1, "reporting_period": "p", "overall_assessment": "Steady Progress", "privacy_note": "ok"},
+            "section_a": {"observations": "Legacy A obs", "summary_table": [{"metric": "Sessions", "observation": "2"}]},
+            "section_c": {"competencies": [{"competency": "Technical understanding", "initial_evidence": "init", "latest_evidence": "latest", "current_maturity": "L3", "progress": "good"}], "interpretation": "interp"},
+            "section_d": {"rows": [{"task": "T1", "commitment": "C1", "latest_update": "U1", "validation_status": "In progress", "pending_action": "P1"}], "assessment": "ok"},
+            "section_e": {"rows": [{"proposal": "P", "problem": "Pr", "expected_value": "V", "status": "Open", "impact": "I"}]},
+            "section_f": {"concepts_explored": ["Playwright"], "practical_application": ["app"], "further_learning": ["learn"]},
+            "section_g": {"doing_well": ["good"], "adjustments": ["adj"]},
+            "section_h": {"strengths": ["MUST NOT SHOW"], "opportunities": ["opp"], "execution_risks": [{"risk": "R", "evidence": "E", "response": "Resp"}], "engagement_risk": "eng", "potential": "MUST NOT SHOW"},
+            "section_i": {"period": "30d", "objectives": [{"priority": "1", "objective": "Obj", "action": "Act", "expected_outcome": "Out", "success_measure": "Meas"}]},
+            "section_j": {"overall_assessment": "Steady Progress", "commentary": "Legacy J summary", "rationale": "rat", "recommended_focus": "foc"},
+            "manager_attention": {"review_areas": [{"title": "Area", "detail": "Det"}], "pending_commitments": ["Pend"], "top_30d_objective": "Top", "lead_feedback_status": "Wait"},
+        },
+    )
+    legacy_html = render_audit_report_html(legacy_row)
+    assert "Legacy A obs" in legacy_html
+    assert "Legacy J summary" in legacy_html
+    assert "Playwright" in legacy_html
+    assert "MUST NOT SHOW" not in legacy_html
+
+    # 5. Personal Goal Daily Task Generator v3.0
     g_prompt = build_personal_goal_task_prompt("Learn watercolor sketching")
     assert "Personal Goal Action Planner" in g_prompt
     assert "Learn watercolor sketching" in g_prompt

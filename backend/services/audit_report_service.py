@@ -271,10 +271,10 @@ def _compute_competencies(
             "Lead-calibrated collaboration baseline" if comm_lvl else "Not yet assessed",
         ),
         _row(
-            "Application of AI & upskilling",
+            "Application of AI skills",
             ai_lvl,
             f"{user_msgs} Career Chat prompt(s); {itr_done} iTransform course(s) completed ({itr_avg}% avg); {prac_done}/{prac_tot} stretch tasks done",
-            "Actively using MOiE + iTransform" if (user_msgs > 0 or itr_avg > 0) else "No Career Chat or iTransform activity recorded yet",
+            "Actively using MOiE + iTransform" if (user_msgs > 0 or itr_avg > 0) else "Not Assessed — no Career Chat or iTransform activity recorded yet",
         ),
     ]
 
@@ -476,6 +476,8 @@ def _try_ollama_executive_commentary(
     comparison: Dict[str, Any],
     focus_tags: List[str],
     subject_role: str = "tester",
+    onboarding_tier: Optional[str] = None,
+    learning_styles: Optional[List[str]] = None,
 ) -> Optional[str]:
     """Optionally enrich executive narrative via local Ollama (strictly grounded; skipped in pytest)."""
     if os.environ.get("MOIE_DISABLE_OLLAMA", "").lower() in ("1", "true", "yes"):
@@ -487,17 +489,21 @@ def _try_ollama_executive_commentary(
     reviewer_label = "Manager" if subject_role == "project_lead" else "Project Lead"
     imp = "; ".join(x["note"] for x in (comparison.get("improved") or [])[:4]) or "N/A (baseline cycle)"
     dec = "; ".join(x["note"] for x in (comparison.get("decreased") or [])[:4]) or "none"
+    tier_txt = (onboarding_tier or "unspecified").title()
+    styles_txt = ", ".join(learning_styles or []) or "unspecified"
     user_prompt = (
-        f"Subject: {tester_name} (Role: {subj_label}) | Reviewer: {reviewer_label} | Period: {period_label} | Overall: {overall_assessment}\n"
-        f"A. Independently verified 15-day COE Hub work: {metrics['tasks_submitted']}/{metrics['tasks_total']} tasks ({metrics['task_completion_pct']}%), "
+        f"Trainee: {tester_name} (Role: {subj_label}, Tier: {tier_txt}, Learning Styles: {styles_txt}) | Reviewer: {reviewer_label}\n"
+        f"Reporting Period: {period_label} | Overall Assessment: {overall_assessment}\n"
+        f"Section 2 (Interaction & Engagement): {metrics['career_chat_sessions']} session(s), {metrics['career_user_messages']} trainee message(s), "
+        f"{len(metrics['active_chat_dates'])} active day(s), {metrics['technical_discussions']} technical, {metrics['product_discussions']} product/innovation.\n"
+        f"Section 4 (Task Ownership — verified COE Hub): {metrics['tasks_submitted']}/{metrics['tasks_total']} tasks ({metrics['task_completion_pct']}%), "
         f"{metrics['dsr_streak_days']}-day DSR streak ({metrics['dsr_submitted_count']} DSRs), "
         f"{metrics['testsmith_runs']} TestSmith runs, {metrics['bugs_reported']} bugs filed, {metrics['blockers_count']} blocker(s).\n"
-        f"B. Self-reported & learning progress: {metrics['itransform_completed']}/{metrics['itransform_total']} iTransform completed ({metrics['itransform_avg_pct']}% avg), "
+        f"Section 6 (Learning & Application): {metrics['itransform_completed']}/{metrics['itransform_total']} iTransform completed ({metrics['itransform_avg_pct']}% avg), "
         f"{metrics['practice_tasks_done']}/{metrics['practice_tasks_total']} MOiE stretch tasks completed.\n"
-        f"C. Mentoring interaction evidence: {metrics['career_chat_sessions']} career session(s), {metrics['career_user_messages']} message(s) across {len(metrics['active_chat_dates'])} active day(s).\n"
-        f"Focus areas: {', '.join(focus_tags) or 'general QA'}.\n"
+        f"Onboarding focus tags: {', '.join(focus_tags) or 'general QA'}.\n"
         f"Cycle comparison — Improved (↑): {imp} | Decreased (↓): {dec}\n"
-        "Follow STEP 1–6 and OUTPUT RULES to generate the concise Section J executive commentary (maximum 6 sentences)."
+        "Write ONLY the concise Section 10.1 Overall Assessment executive commentary (4–6 sentences, strictly grounded, no fabricated counts, no excluded sections)."
     )
     try:
         with httpx.Client(timeout=18.0) as client:
@@ -511,7 +517,7 @@ def _try_ollama_executive_commentary(
                         {"role": "user", "content": user_prompt},
                     ],
                     "stream": False,
-                    "options": {"temperature": 0.35, "num_predict": 240},
+                    "options": {"temperature": 0.35, "num_predict": 240, "num_ctx": 4096},
                 },
             )
         if resp.status_code == 200:
@@ -526,26 +532,27 @@ def _try_ollama_executive_commentary(
 def _render_markdown(report: Dict[str, Any]) -> str:
     h = report["header"]
     comp = report["cycle_comparison"]
-    sa = report["section_a"]
-    sb = report["section_b"]
-    sc = report["section_c"]
-    sd = report["section_d"]
-    se = report["section_e"]
-    sf = report["section_f"]
-    sg = report["section_g"]
-    sh = report["section_h"]
-    si = report["section_i"]
-    sj = report["section_j"]
-    ma = report["manager_attention"]
+    s2 = report["section_2"]
+    s3 = report["section_3"]
+    s4 = report["section_4"]
+    s5 = report["section_5"]
+    s6 = report["section_6"]
+    s7 = report["section_7"]
+    s8 = report["section_8"]
+    s9 = report["section_9"]
+    s10 = report["section_10"]
+    ma = s10["manager_attention"]
 
     lines = [
         f"# {h['title']}",
         "",
-        f"**Manager Review:** {h['framework']}  ",
-        f"**Trainee:** {h['trainee_name']} ({h['project_name']})  ",
-        f"**Audit Cycle:** Cycle #{h['cycle_number']}  ",
-        f"**Reporting Period:** {h['reporting_period']}  ",
+        f"**Trainee Name:** {h['trainee_name']} ({h['project_name']})  ",
+        f"**Assigned Mentoring Agent:** {h['assigned_mentoring_agent']}  ",
+        f"**Reporting Period:** {h['reporting_period']} (Cycle #{h['cycle_number']})  ",
+        f"**Audit Generation Date:** {h['audit_generation_date']}  ",
+        f"**Evidence Coverage:** {h['evidence_coverage']}  ",
         f"**Overall Assessment:** **{h['overall_assessment']}**  ",
+        f"**Prompt Version:** v{h.get('prompt_version', PROMPT_VERSION)}  ",
         f"**Privacy Guarantee:** {h['privacy_note']}",
         "",
         "---",
@@ -564,93 +571,91 @@ def _render_markdown(report: Dict[str, Any]) -> str:
     lines += [
         "---",
         "",
-        "## Evidence and Reporting Scope",
-        report["evidence_scope"]["summary"],
+        "## 2. INTERACTION AND ENGAGEMENT ANALYSIS",
+        s2["observations"],
         "",
-        "**Reporting Limitations:**",
-        *[f"- {lim}" for lim in report["evidence_scope"]["limitations"]],
-        "",
-        "## SECTION A – INTERACTION AND ENGAGEMENT ANALYSIS",
-        sa["observations"],
-        "",
+        "### Interaction Summary",
         "| Metric | Observation |",
         "| :--- | :--- |",
-        *[f"| {row['metric']} | {row['observation']} |" for row in sa["summary_table"]],
+        *[f"| {row['metric']} | {row['observation']} |" for row in s2["summary_table"]],
         "",
-        "## SECTION B – MENTORING GUIDANCE ADOPTION",
-        "| Mentoring Recommendation | Trainee's Response | Action Taken | Current Status | Evidence |",
+        "## 3. COMPETENCY DEVELOPMENT ASSESSMENT",
+        "### 3.3 Competency Maturity Matrix",
+        "| Competency | Initial Evidence | Latest Evidence | Current Maturity (L1–L5) | Progress |",
         "| :--- | :--- | :--- | :--- | :--- |",
-        *[f"| {r['recommendation']} | {r['response']} | {r['action_taken']} | {r['status']} | {r['evidence']} |" for r in sb["rows"]],
-        "",
-        "## SECTION C – TECHNICAL AND PROFESSIONAL DEVELOPMENT",
-        "| Competency | Initial Evidence | Latest Evidence | Current Maturity | Delta | Progress |",
-        "| :--- | :--- | :--- | :--- | :--- | :--- |",
         *[
-            f"| {r['competency']} | {r['initial_evidence']} | {r['latest_evidence']} | {r['current_maturity']} | "
-            f"{'↑ +' + str(r['delta']) if (r['delta'] or 0) > 0 else ('↓ ' + str(r['delta']) if (r['delta'] or 0) < 0 else ('→ Same' if r['delta'] == 0 else 'Baseline'))} | {r['progress']} |"
-            for r in sc["competencies"]
+            f"| {r['competency']} | {r['initial_evidence']} | {r['latest_evidence']} | {r['current_maturity']} | {r['progress']} |"
+            for r in s3["competencies"]
         ],
         "",
-        "## SECTION D – TASK OWNERSHIP AND EXECUTION",
+        f"**Maturity Scale:** {s3['maturity_scale_note']}",
+        "",
+        "## 4. TASK OWNERSHIP AND EXECUTION",
+        "### 4.1 Task Progress and Accountability",
         "| Task / Activity | Commitment | Latest Update | Validation Status | Pending Action |",
         "| :--- | :--- | :--- | :--- | :--- |",
-        *[f"| {r['task']} | {r['commitment']} | {r['latest_update']} | {r['validation_status']} | {r['pending_action']} |" for r in sd["rows"]],
+        *[f"| {r['task']} | {r['commitment']} | {r['latest_update']} | {r['validation_status']} | {r['pending_action']} |" for r in s4["rows"]],
         "",
-        "## SECTION E – INNOVATION AND PRODUCT CONTRIBUTION",
+        "## 5. INNOVATION AND PRODUCT CONTRIBUTION",
         "| Innovation / Proposal | Problem Addressed | Expected Value | Current Status | Demonstrated Impact |",
         "| :--- | :--- | :--- | :--- | :--- |",
-        *[f"| {r['proposal']} | {r['problem']} | {r['expected_value']} | {r['status']} | {r['impact']} |" for r in se["rows"]],
+        *[f"| {r['proposal']} | {r['problem']} | {r['expected_value']} | {r['status']} | {r['impact']} |" for r in s5["rows"]],
         "",
-        "## SECTION F – LEARNING AND KNOWLEDGE APPLICATION",
-        "**Concepts Explored:** " + (", ".join(sf["concepts_explored"]) or "None observed in Career Chat"),
+        "## 6. LEARNING AND KNOWLEDGE APPLICATION",
+        "### 6.1 Learning and Practical Application",
+        "**Technical concepts explored:** " + (", ".join(s6["technical_concepts_explored"]) or "Not Available"),
+        "**New tools, technologies, and frameworks learned:** " + (", ".join(s6["tools_and_frameworks_learned"]) or "Not Available"),
+        "**Knowledge gained through mentoring interactions:** " + s6["mentoring_knowledge_gained"],
         "",
-        "**Practical Application:**",
-        *[f"- {x}" for x in sf["practical_application"]],
+        "**Practical application in project activities:**",
+        *[f"- {x}" for x in s6["practical_application"]],
         "",
-        "**Areas Requiring Further Learning:**",
-        *[f"- {x}" for x in sf["further_learning"]],
+        "**Technical challenges discussed and resolved:**",
+        *[f"- {x}" for x in s6["technical_challenges_resolved"]],
         "",
-        "## SECTION G – MENTORING EFFECTIVENESS",
-        "**Doing Well:**",
-        *[f"- {x}" for x in sg["doing_well"]],
+        "**Areas requiring repeated guidance:**",
+        *[f"- {x}" for x in s6["areas_requiring_repeated_guidance"]],
         "",
-        "**Recommended Adjustments:**",
-        *[f"- {x}" for x in sg["adjustments"]],
+        "## 7. MENTORING EFFECTIVENESS",
+        "### 7.1 Effectiveness of Mentoring",
+        *[f"- {x}" for x in s7["effectiveness"]],
         "",
-        "## SECTION H – STRENGTHS, DEVELOPMENT GAPS AND RISKS",
-        "**Demonstrated Strengths:**",
-        *[f"- {x}" for x in sh["strengths"]],
+        "### 7.2 Mentoring Improvement Opportunities",
+        *[f"- {x}" for x in s7["improvement_opportunities"]],
         "",
-        "**Development Opportunities:**",
-        *[f"- {x}" for x in sh["opportunities"]],
+        "## 8. DEVELOPMENT GAPS AND EXECUTION RISKS",
+        "### 8.2 Development Opportunities",
+        *[f"- {x}" for x in s8["development_opportunities"]],
         "",
-        "**Execution Risks:**",
+        "### 8.3 Execution and Engagement Risks",
         "| Risk | Evidence | Recommended Response |",
         "| :--- | :--- | :--- |",
-        *[f"| {r['risk']} | {r['evidence']} | {r['response']} |" for r in sh["execution_risks"]],
+        *[f"| {r['risk']} | {r['evidence']} | {r['response']} |" for r in s8["execution_risks"]],
         "",
-        "## SECTION I – NEXT 30-DAY DEVELOPMENT PLAN",
+        f"**Engagement Note:** {s8['engagement_risk']}",
+        "",
+        "## 9. NEXT 30-DAY DEVELOPMENT PLAN",
+        "### 9.3 Development Action Plan",
         "| Priority | Development Objective | Recommended Action | Expected Outcome | Success Measure |",
         "| :--- | :--- | :--- | :--- | :--- |",
-        *[f"| {r['priority']} | {r['objective']} | {r['action']} | {r['expected_outcome']} | {r['success_measure']} |" for r in si["objectives"]],
+        *[f"| {r['priority']} | {r['objective']} | {r['action']} | {r['expected_outcome']} | {r['success_measure']} |" for r in s9["objectives"]],
         "",
-        "## SECTION J – MANAGER EXECUTIVE SUMMARY",
-        f"**Overall Assessment:** {sj['overall_assessment']}",
+        "## 10. MANAGER EXECUTIVE SUMMARY",
+        "### 10.1 Overall Assessment",
+        f"**Overall Assessment:** {s10['overall_assessment']}",
         "",
-        sj["commentary"],
+        s10["commentary"],
         "",
-        f"**Overall Rationale:** {sj['rationale']}",
+        f"**Rationale:** {s10['rationale']}",
         "",
-        "---",
-        "",
-        "## MANAGER ATTENTION REQUIRED",
-        "**Three Areas Lead Should Review:**",
+        "### 10.2 Manager Attention Required",
+        "**1. Three most important areas requiring manager attention:**",
         *[f"{i + 1}. **{a['title']}:** {a['detail']}" for i, a in enumerate(ma["review_areas"])],
         "",
-        "**Pending Commitments Requiring Follow-Up:**",
+        "**2. Pending commitments requiring follow-up:**",
         *[f"- {p}" for p in ma["pending_commitments"]],
         "",
-        f"**Single Highest-Priority Development Objective (Next 30 Days):** {ma['top_30d_objective']}",
+        f"**3. Highest-priority development objective for the next 30 days:** {ma['top_30d_objective']}",
     ]
     return "\n".join(lines)
 
@@ -872,22 +877,29 @@ def generate_15day_audit_report(
     )
     top_gap_skill = skills_sorted[0][0] if skills_sorted else (focus_tags[0] if focus_tags else "Test Automation")
 
-    # 5. Assemble Sections A – J + Manager Attention Required
-    # Section A: Interaction & Engagement
+    # 5. Assemble Streamlined Sections 2–10 (exact structure per System Prompt v3.1)
+    subject_role = getattr(profile, "subject_role", None) or "tester"
+    assigned_agent_name = (
+        "MOiE Leadership Mentor (Manager Review)"
+        if subject_role == "project_lead"
+        else "MOiE Career Mentor (Project Lead Review)"
+    )
+
+    # Section 2: Interaction and Engagement Analysis
     if len(user_career_msgs) == 0:
         a_obs = (
-            f"No Career Chat interactions were recorded for {tester_name} during {period_label}. "
-            "Lack of chat activity is not interpreted as poor technical performance; work delivery evidence below "
-            "is drawn directly from live COE Hub telemetry."
+            f"No accessible Career Chat interactions were recorded for {tester_name} during {period_label}. "
+            "Lack of chat activity is not interpreted as poor technical performance; supporting delivery evidence below "
+            "is drawn strictly from authorized COE Hub telemetry."
         )
     else:
         sample_topics = [t.title for t in career_threads if t.id in active_thread_ids_in_period][:3]
         a_obs = (
-            f"{tester_name} engaged in {len(active_thread_ids_in_period)} Career Mentoring thread(s) with "
-            f"{len(user_career_msgs)} prompt(s) across {len(active_chat_dates)} active date(s) "
-            f"({', '.join(active_chat_dates[:5])}). Threads included: {', '.join(sample_topics) or 'Career Mentoring'}. "
-            f"Discussions covered {tech_discussions} technical topic(s), {product_discussions} product/improvement inquiry(ies), "
-            f"and {progress_discussions} status/blocker check-in(s)."
+            f"{tester_name} engaged in {len(active_thread_ids_in_period)} accessible mentoring thread(s) with "
+            f"{len(user_career_msgs)} trainee-initiated prompt(s) across {len(active_chat_dates)} active date(s) "
+            f"({', '.join(active_chat_dates[:5])}). Topics included: {', '.join(sample_topics) or 'Career Mentoring'}. "
+            f"Discussions covered {tech_discussions} technical topic(s), {product_discussions} product/innovation inquiry(ies), "
+            f"and {progress_discussions} progress/blocker review(s)."
         )
 
     unresolved_followups = []
@@ -898,105 +910,73 @@ def generate_15day_audit_report(
     if blockers_count > 0:
         unresolved_followups.append(f"{blockers_count} reported COE Hub blocker(s)")
 
-    section_a = {
+    has_chat_records = len(career_messages) > 0
+    section_2 = {
         "observations": a_obs,
         "summary_table": [
-            {"metric": "Total accessible Career Chat sessions", "observation": str(len(active_thread_ids_in_period))},
-            {"metric": "Active Career Chat dates", "observation": ", ".join(active_chat_dates) if active_chat_dates else "None in this 15-day window"},
-            {"metric": "Trainee-initiated Career prompts", "observation": f"{len(user_career_msgs)} message(s)"},
-            {"metric": "MOiE mentor responses & nudges", "observation": f"{len(asst_career_msgs)} reply(ies); {prac_total} stretch task(s) recommended"},
-            {"metric": "Technical discussions", "observation": f"{tech_discussions} prompt(s) referencing QA/engineering concepts"},
-            {"metric": "Product / innovation discussions", "observation": f"{product_discussions} prompt(s) exploring improvements or workflows"},
-            {"metric": "Progress / blocker discussions", "observation": f"{progress_discussions} prompt(s) + {dsr_submitted} COE Hub DSR(s)"},
+            {"metric": "Total accessible interaction sessions", "observation": str(len(active_thread_ids_in_period)) if has_chat_records else "0 (Not Available in window)"},
+            {"metric": "Active interaction dates", "observation": ", ".join(active_chat_dates) if active_chat_dates else "Not Available"},
+            {"metric": "Trainee-initiated discussions", "observation": f"{len(user_career_msgs)} message(s)" if has_chat_records else "0"},
+            {"metric": "Agent-initiated follow-ups", "observation": f"{len(asst_career_msgs)} reply(ies); {prac_total} stretch task(s) suggested" if (has_chat_records or prac_total > 0) else "Not Available"},
+            {"metric": "Technical discussions", "observation": f"{tech_discussions} prompt(s) referencing QA/engineering concepts" if has_chat_records else "Not Available"},
+            {"metric": "Product/innovation discussions", "observation": f"{product_discussions} prompt(s) exploring improvements or workflows" if has_chat_records else "Not Available"},
+            {"metric": "Progress review discussions", "observation": f"{progress_discussions} prompt(s) + {dsr_submitted} COE Hub DSR(s)"},
             {"metric": "Unresolved follow-ups", "observation": "; ".join(unresolved_followups) if unresolved_followups else "None outstanding"},
         ],
-        "engagement_quality": {
-            "initiative": "Proactive Career Chat usage demonstrated" if len(user_career_msgs) >= 3 else ("Initial engagement observed" if len(user_career_msgs) > 0 else "No Career Chat sessions initiated yet"),
-            "depth": f"{tech_discussions} technical and {product_discussions} product-oriented prompts recorded" if len(user_career_msgs) > 0 else "Insufficient chat evidence to score discussion depth",
-            "progress_communication": f"{dsr_submitted} DSR submission(s) ({dsr_streak}-day streak) verified via COE Hub",
-            "blocker_communication": f"{blockers_count} blocker(s) surfaced in COE Hub checkpoints" if blockers_count > 0 else "No active blockers raised in checkpoints",
-        },
     }
 
-    # Section B: Mentoring Guidance Adoption
-    guidance_rows: List[Dict[str, str]] = []
-    for t in practice_tasks[:4]:
-        guidance_rows.append(
-            {
-                "recommendation": t.title,
-                "response": "Tracked in Career Stretch Checklist",
-                "action_taken": "Completed by tester" if t.is_completed else "Pending completion",
-                "status": "Completed – self-reported" if t.is_completed else "In progress",
-                "evidence": f"Completed at {t.completed_at.date().isoformat()}" if (t.is_completed and t.completed_at) else f"Due {t.due_date.isoformat() if t.due_date else 'Unscheduled'}",
-            }
-        )
-    for enr in enrollments[:3]:
-        title = enr.catalog_item.title if enr.catalog_item else "Recommended iTransform Course"
-        st = (
-            "Completed – evidence reviewed" if enr.status == "completed"
-            else ("In progress" if enr.status == "in_progress" else "Not yet addressed")
-        )
-        guidance_rows.append(
-            {
-                "recommendation": f"Complete iTransform: {title}",
-                "response": f"Enrolled ({enr.status})",
-                "action_taken": f"{enr.progress_pct}% progress recorded",
-                "status": st,
-                "evidence": f"iTransform tracker ({enr.progress_pct}% done" + (f", score {enr.assignment_score}%" if enr.assignment_score is not None else "") + ")",
-            }
-        )
-    if not guidance_rows:
-        guidance_rows.append(
-            {
-                "recommendation": f"Focus 30–60 day growth on {top_gap_skill}",
-                "response": "Onboarding baseline active",
-                "action_taken": "Awaiting initial stretch task / course launch",
-                "status": "Not yet addressed",
-                "evidence": "Onboarding profile",
-            }
-        )
-
-    section_b = {
-        "rows": guidance_rows,
-        "positive_evidence": [
-            f"Completed {prac_done}/{prac_total} MOiE-suggested career stretch task(s)." if prac_total > 0 else "Onboarding roadmap initialized for Career Space.",
-            f"Achieved {itr_avg_pct}% average completion across {itr_total} matched iTransform course(s)." if itr_total > 0 else "iTransform course catalog ready for enrollment.",
-            f"Sustained a {dsr_streak}-day DSR reporting streak in COE Hub." if dsr_streak > 0 else "COE Hub work telemetry connected cleanly.",
-        ],
-        "evidence_gaps": [
-            x for x in [
-                "No Career Chat sessions recorded yet to verify qualitative reflection." if len(user_career_msgs) == 0 else "",
-                f"{itr_total - itr_completed} recommended iTransform module(s) remain unfinished." if itr_total > itr_completed else "",
-                "Lead 15-day pulse validation required to confirm real-world skill transfer.",
-            ] if x
-        ],
-    }
-
-    # Section C: Technical & Professional Development
-    section_c = {
+    # Section 3: Competency Development Assessment (3.3 Competency Maturity Matrix)
+    section_3 = {
         "competencies": competencies,
+        "maturity_scale_note": (
+            "L1 – Beginner (significant guidance) · L2 – Developing (regular support) · "
+            "L3 – Independent (delivers assigned work) · L4 – Proactive (identifies improvements & owns outcomes) · "
+            "L5 – Strategic (drives ecosystem-level innovation) · Not Assessed (insufficient evidence)."
+        ),
         "interpretation": (
-            f"Strongest observed baseline areas are {', '.join(k for k, v in skills_sorted[-2:]) or 'general QA'}. "
             f"Primary technical focus area remains {top_gap_skill}. "
             + (comparison["summary_line"] if comparison["has_previous"] else "This cycle establishes the initial L1–L5 audit baseline.")
         ),
     }
 
-    # Section D: Task Ownership & Execution
+    # Section 4: Task Ownership and Execution (4.1 Task Progress and Accountability — standardized 8 statuses)
+    _STD_STATUS_MAP = {
+        "submitted": "Completed – evidence reviewed",
+        "completed": "Completed – evidence reviewed",
+        "approved": "Completed – evidence reviewed",
+        "in_progress": "In progress",
+        "review": "Awaiting feedback",
+        "awaiting_feedback": "Awaiting feedback",
+        "testing": "Awaiting testing",
+        "awaiting_testing": "Awaiting testing",
+        "implementation_complete": "Implementation complete",
+        "rework": "Rework required",
+        "rework_required": "Rework required",
+        "pending": "Not started",
+        "not_started": "Not started",
+        "todo": "Not started",
+    }
     task_rows: List[Dict[str, str]] = []
     for item in task_items[:8]:
-        st_raw = str(item.get("status") or "pending").lower()
-        val_status = (
-            "Completed – evidence reviewed (COE Hub)" if st_raw in ("submitted", "completed", "approved")
-            else ("In progress (COE Hub)" if st_raw == "in_progress" else "Pending")
-        )
+        st_raw = str(item.get("status") or "pending").lower().replace(" ", "_")
+        val_status = _STD_STATUS_MAP.get(st_raw, "In progress" if "prog" in st_raw else "Not started")
         task_rows.append(
             {
                 "task": str(item.get("change_summary") or item.get("task") or "Assigned COE Hub Task")[:120],
                 "commitment": f"COE Hub Allocation ({item.get('task_type') or 'Sprint Task'})",
                 "latest_update": f"Status: {st_raw.replace('_', ' ')}" + (f" · Growth note: {item.get('growth_note')}" if item.get("growth_note") else ""),
                 "validation_status": val_status,
-                "pending_action": "Verified in COE Hub" if st_raw in ("submitted", "completed", "approved") else "Complete delivery & log outcome in DSR",
+                "pending_action": "None — verified in COE Hub" if val_status == "Completed – evidence reviewed" else "Complete validation, docs & close in COE Hub",
+            }
+        )
+    for t in practice_tasks[:4]:
+        task_rows.append(
+            {
+                "task": t.title[:120],
+                "commitment": "MOiE Career Stretch Task",
+                "latest_update": f"Completed on {t.completed_at.date().isoformat()}" if (t.is_completed and t.completed_at) else f"Due {t.due_date.isoformat() if t.due_date else 'Unscheduled'}",
+                "validation_status": "Completed – self-reported" if t.is_completed else "In progress",
+                "pending_action": "Confirm real-world application in 15-day review" if t.is_completed else "Complete task and attach evidence",
             }
         )
     for b in recent_blockers[:3]:
@@ -1007,8 +987,8 @@ def generate_15day_audit_report(
                     "task": f"Blocker: {b_txt[:100]}",
                     "commitment": "Checkpoint Blocker Escalation",
                     "latest_update": f"Reported on {b.get('created_at', 'recent checkpoint')[:10]}",
-                    "validation_status": "Open blocker",
-                    "pending_action": "Lead unblock / pair triage",
+                    "validation_status": "Awaiting feedback",
+                    "pending_action": "Reviewer unblock / resolution plan required",
                 }
             )
     if not task_rows:
@@ -1016,30 +996,30 @@ def generate_15day_audit_report(
             {
                 "task": "COE Hub Sprint Assignments",
                 "commitment": f"Assigned to {project_name}",
-                "latest_update": "No COE Hub tasks recorded in this 15-day window",
+                "latest_update": "No task records found in this 15-day window",
                 "validation_status": "Not Assessed",
                 "pending_action": "Confirm active sprint allocations in COE Hub",
             }
         )
 
-    section_d = {
+    section_4 = {
         "rows": task_rows,
         "assessment": (
             f"Verified COE Hub telemetry shows {tasks_submitted}/{tasks_total} task(s) completed ({task_completion_pct}%), "
-            f"{tasks_in_progress} in progress, {tasks_pending} pending, and {blockers_count} reported blocker(s)."
+            f"{tasks_in_progress} in progress, {tasks_pending} not started/pending, and {blockers_count} reported blocker(s)."
         ),
     }
 
-    # Section E: Innovation & Product Contribution
+    # Section 5: Innovation and Product Contribution
     innov_rows: List[Dict[str, str]] = []
     for g in career_goals[:3]:
         innov_rows.append(
             {
                 "proposal": g.title,
                 "problem": f"Closing skill/delivery gap in {g.category}",
-                "expected_value": f"Target completion by {g.target_date.isoformat() if g.target_date else 'this quarter'}",
-                "status": "Completed" if g.status == "completed" else f"In progress ({g.progress_pct}%)",
-                "impact": f"Created by {'tester' if g.created_by == 'user' else 'MOiE mentor'} · {g.progress_pct}% progress",
+                "expected_value": f"Target completion by {g.target_date.isoformat() if g.target_date else 'next 30 days'}",
+                "status": "Completed – self-reported" if g.status == "completed" else f"Proposal / In progress ({g.progress_pct}%)",
+                "impact": f"Created by {'trainee' if g.created_by == 'user' else 'MOiE mentor'} · {g.progress_pct}% progress",
             }
         )
     if product_discussions > 0:
@@ -1047,82 +1027,80 @@ def generate_15day_audit_report(
             {
                 "proposal": "Career Chat Workflow & Product Improvement Inquiries",
                 "problem": "Identifying workflow optimizations beyond ticket execution",
-                "expected_value": "Higher QA leverage and reusable team patterns",
-                "status": "Discussed in Career Chat",
+                "expected_value": "Higher team leverage and reusable QA/engineering patterns",
+                "status": "Idea identified (discussed in Career Chat)",
                 "impact": f"{product_discussions} improvement-oriented prompt(s) observed",
             }
         )
     if not innov_rows:
         innov_rows.append(
             {
-                "proposal": "No standalone innovation proposals recorded yet",
-                "problem": "N/A",
-                "expected_value": "Encourage 1 reusable QA improvement proposal next cycle",
-                "status": "Not yet initiated",
-                "impact": "None yet",
+                "proposal": "No standalone innovation proposals recorded in this period",
+                "problem": "Not Available",
+                "expected_value": "Identify 1 reusable improvement proposal next cycle",
+                "status": "Not started",
+                "impact": "Not Available",
             }
         )
-    section_e = {"rows": innov_rows}
+    section_5 = {"rows": innov_rows}
 
-    # Section F: Learning & Knowledge Application
+    # Section 6: Learning and Knowledge Application (6.1 exact 6 areas)
     combined_chat_text = " ".join(m.content or "" for m in user_career_msgs)
     concepts_explored = [label for label, pat in _CONCEPT_KEYWORDS if re.search(pat, combined_chat_text, re.IGNORECASE)]
-    for tr in career_tracks[:3]:
-        if tr.track_name not in concepts_explored:
-            concepts_explored.append(f"{tr.track_name} ({tr.progress_pct}%)")
+    tools_learned = [tr.track_name for tr in career_tracks[:3]]
+    for enr in enrollments[:3]:
+        if enr.catalog_item and enr.catalog_item.title not in tools_learned and enr.progress_pct > 0:
+            tools_learned.append(f"{enr.catalog_item.title} ({enr.progress_pct}%)")
 
-    further_learning = [f"Close skill gap in {k} (currently {v}/5)" for k, v in skills_sorted if int(v) <= 2][:3]
-    if not further_learning:
-        further_learning = [f"Advance depth in {top_gap_skill} via hands-on sprint stretch work"]
+    repeated_guidance = [f"{k} (rated {v}/5 on onboarding radar)" for k, v in skills_sorted if int(v) <= 2][:3]
     if itr_total > itr_completed:
-        further_learning.append(f"Finish remaining {itr_total - itr_completed} assigned iTransform course(s) and verify with Lead")
+        repeated_guidance.append(f"{itr_total - itr_completed} unfinished iTransform module(s) requiring follow-through")
+    if not repeated_guidance:
+        repeated_guidance = [f"Continue validating applied mastery in {top_gap_skill}"]
 
-    section_f = {
-        "concepts_explored": concepts_explored,
+    section_6 = {
+        "technical_concepts_explored": concepts_explored or ["Not Available (no technical Career Chat prompts in window)"],
+        "tools_and_frameworks_learned": tools_learned or ["Not Available"],
+        "mentoring_knowledge_gained": (
+            f"{len(user_career_msgs)} Career Chat exchange(s) covering {tech_discussions} technical and {product_discussions} product topic(s)."
+            if len(user_career_msgs) > 0
+            else "Not Available — no Career Chat sessions recorded in this 15-day window."
+        ),
         "practical_application": [
-            f"Executed {ts_runs} TestSmith run(s) and gained approval on {ts_cases} test case(s)." if (ts_runs or ts_cases) else "Awaiting live TestSmith execution metrics in COE Hub.",
+            f"Executed {ts_runs} TestSmith run(s) and gained approval on {ts_cases} test case(s)." if (ts_runs or ts_cases) else "Not Available — no TestSmith execution metrics in window.",
             f"Filed {bugs_reported} defect report(s) on {project_name}." if bugs_reported else "No defect reports logged in this 15-day window.",
-            f"Completed {prac_done}/{prac_total} MOiE career stretch drill(s) and {itr_completed}/{itr_total} iTransform module(s).",
+            f"Completed {prac_done}/{prac_total} MOiE career stretch task(s) and {itr_completed}/{itr_total} iTransform module(s).",
         ],
-        "further_learning": further_learning,
+        "technical_challenges_resolved": (
+            [f"Surfaced {blockers_count} checkpoint blocker(s) for triage."] if blockers_count > 0 else ["No unresolved technical challenges logged in checkpoints."]
+        ),
+        "areas_requiring_repeated_guidance": repeated_guidance,
     }
 
-    # Section G: Mentoring Effectiveness
-    section_g = {
-        "doing_well": [
-            "Grounding Career Mentor advice directly in live 15-day COE Hub tasks, DSR streaks, and Lead coaching notes.",
-            "Enforcing hard privacy isolation (Personal Space excluded completely from all Lead reports and queries).",
-            "Automatically matching iTransform courses and stretch tasks to onboarding skill gaps.",
+    # Section 7: Mentoring Effectiveness (7.1 Effectiveness + 7.2 Improvement Opportunities)
+    section_7 = {
+        "effectiveness": [
+            "Relevant & personalized guidance: Grounded in the full 13-dimension onboarding profile, role expectations, and live 15-day COE Hub telemetry.",
+            "Encouraging independent problem-solving: Applies evidence rules and constructive reasoning prompts without fabricating progress.",
+            "Challenging technical & product thinking: Aligns recommendations to active growth focus tags and 30–60–90 day phase.",
+            "Following up on pending activities: Tracks open stretch tasks, iTransform modules, and blockers across cycles.",
+            "Promoting innovation & continuous improvement: Separates ideas, proposals, prototypes, implementation, and validated outcomes.",
+            "Strict privacy boundary: Personal Space chats, goals, and habits are completely excluded from all audits and reviews.",
         ],
-        "gaps": [
-            x for x in [
-                "Trainee had zero Career Chat sessions in this window — mentor should prompt a lightweight weekly check-in." if len(user_career_msgs) == 0 else "",
-                f"{prac_total - prac_done} stretch task(s) remain uncompleted — tighten scope into smaller 20-min steps." if prac_total > prac_done else "",
-                "Cycle-over-cycle deltas require Lead 15-day pulse submission to confirm skill transfer on live deliverables.",
-            ] if x
-        ] or ["Mentoring cadence is active; continue verifying code/test artifacts during 15-day reviews."],
-        "adjustments": [
-            f"Prioritize hands-on sprint tasks targeting {top_gap_skill} over passive course watching.",
-            "Ask the tester to share 1 concrete blocker or technical trade-off per week in Career Chat.",
-            "Review iTransform progress during the 15-day pulse check-in and verify completed modules in 1 click.",
+        "improvement_opportunities": [
+            "No Career Chat interactions recorded in this window — introduce a lightweight weekly check-in nudge." if len(user_career_msgs) == 0 else f"Active mentoring dialogue observed ({len(user_career_msgs)} prompt(s)); continue converting discussions into verified deliverables.",
+            f"{prac_total - prac_done} stretch task(s) remain incomplete — break follow-ups into single-day actions." if prac_total > prac_done else "Stretch task scope is well-sized for steady execution.",
+            f"Prioritize hands-on application targeting {top_gap_skill} rather than passive course viewing.",
+            "Use the 15-day pulse check-in to validate self-reported progress against live COE Hub artifacts.",
+            "Calibrate follow-up cadence based on the trainee's preferred learning style(s).",
         ],
     }
 
-    # Section H: Strengths, Development Gaps & Risks
-    strengths = [
-        x for x in [
-            f"Strong COE Hub task completion ({tasks_submitted}/{tasks_total}, {task_completion_pct}%)." if task_completion_pct >= 65 and tasks_total > 0 else "",
-            f"Reliable daily reporting habit ({dsr_streak}-day DSR streak)." if dsr_streak >= 3 else "",
-            f"Baseline technical strength in {', '.join(k for k, v in skills_sorted if int(v) >= 4)[:80]}." if any(int(v) >= 4 for _, v in skills_sorted) else "",
-            f"Active Career Chat engagement ({len(user_career_msgs)} prompts across {len(active_chat_dates)} days)." if len(user_career_msgs) >= 2 else "",
-            f"Consistent Lead-rated domain mastery ({profile.domain_knowledge_pct}%)." if (profile.domain_knowledge_pct or 0) >= 65 else "",
-        ] if x
-    ] or ["Onboarded to MOiE Career Space with clear baseline expectations."]
-
+    # Section 8: Development Gaps and Execution Risks (ONLY 8.2 & 8.3 — no Strengths/Potential per spec!)
     opportunities = [
-        f"Strengthen {top_gap_skill} (currently rated {skills_sorted[0][1]}/5 on Lead radar)." if skills_sorted else f"Build depth in {top_gap_skill}.",
-        f"Increase iTransform course completion from {itr_avg_pct}% to >= 80%." if itr_total > 0 and itr_avg_pct < 80 else "Apply learned course techniques to a live sprint deliverable.",
-        "Increase regular Career Chat check-ins to surface blockers early and convert advice into measurable goals." if len(user_career_msgs) < 3 else "Translate Career Chat discussions into reusable team QA artifacts.",
+        f"Develop {top_gap_skill} (currently rated {skills_sorted[0][1]}/5 on reviewer radar)." if skills_sorted else f"Build measurable depth in {top_gap_skill}.",
+        f"Increase iTransform course completion from {itr_avg_pct}% to >= 80%." if itr_total > 0 and itr_avg_pct < 80 else "Translate completed learning into a verified live project deliverable.",
+        "Establish consistent Career Chat check-ins to surface blockers early and track commitments." if len(user_career_msgs) < 3 else "Convert mentoring discussions into documented, reusable team outputs.",
     ]
 
     exec_risks: List[Dict[str, str]] = []
@@ -1130,88 +1108,85 @@ def generate_15day_audit_report(
         exec_risks.append({
             "risk": "Unresolved delivery blockers",
             "evidence": f"{blockers_count} blocker(s) logged in COE Hub checkpoints",
-            "response": "Triage blockers in next standup and pair on root cause",
+            "response": "Triage blockers in next standup and assign a clear resolution plan",
         })
     if task_completion_pct < 50 and tasks_total > 0:
         exec_risks.append({
             "risk": "Low sprint task closure rate",
-            "evidence": f"Only {tasks_submitted}/{tasks_total} tasks submitted ({task_completion_pct}%)",
-            "response": "Break large allocations into smaller milestones with mid-sprint checkpoints",
+            "evidence": f"{tasks_submitted}/{tasks_total} tasks completed ({task_completion_pct}%)",
+            "response": "Break large allocations into smaller milestones with mid-sprint validation",
         })
     if comparison.get("decreased"):
         top_dec = ", ".join(x["metric"] for x in comparison["decreased"][:3])
         exec_risks.append({
             "risk": "Cycle-over-cycle regression",
             "evidence": f"Decreased vs Cycle #{comparison['previous_cycle_number']}: {top_dec}",
-            "response": "Discuss root cause during 15-day pulse check-in and rebalance workload",
+            "response": "Inspect root cause (workload, opportunity gap, or skill gap) during 15-day feedback",
         })
     if not exec_risks:
         exec_risks.append({
             "risk": "Validation & transfer gap",
-            "evidence": "Self-reported course/stretch progress needs Lead verification on live PRs/runs",
-            "response": "Use the 15-day pulse check-in to verify real-world application",
+            "evidence": "Self-reported course/stretch progress requires reviewer verification on live artifacts",
+            "response": "Verify practical application during the 15-day pulse check-in",
         })
 
-    section_h = {
-        "strengths": strengths,
-        "opportunities": opportunities,
+    section_8 = {
+        "development_opportunities": opportunities,
         "execution_risks": exec_risks,
         "engagement_risk": (
-            "Zero Career Chat sessions recorded in this 15-day window — encourage a short weekly mentoring reflection."
+            "Zero accessible Career Chat sessions recorded in this 15-day window (not treated as poor performance; verify via live work telemetry)."
             if len(user_career_msgs) == 0
             else f"Active on {len(active_chat_dates)} day(s) in Career Chat and {dsr_submitted} DSR day(s) in COE Hub."
         ),
-        "potential": f"Strong trajectory toward {profile.productivity_target_pct or 85}% target velocity and deeper ownership of {', '.join(focus_tags[:2]) or top_gap_skill}.",
     }
 
-    # Section I: Next 30-Day Development Plan
+    # Section 9: Next 30-Day Development Plan (9.3 Development Action Plan — max 5 objectives)
     next_itr_title = (
         next((e.catalog_item.title for e in enrollments if e.status != "completed" and e.catalog_item), None)
         or f"Targeted {top_gap_skill} Lab"
     )
-    section_i = {
+    section_9 = {
         "period": f"{_fmt_date(end_date + timedelta(days=1))} – {_fmt_date(end_date + timedelta(days=30))}",
         "objectives": [
             {
                 "priority": "1 – High",
-                "objective": f"Close primary technical gap: {top_gap_skill}",
-                "action": f"Pair on 1 sprint task requiring {top_gap_skill} and complete '{next_itr_title}'",
-                "expected_outcome": f"Raise {top_gap_skill} rating by +1 level by next 15-day cycle",
-                "success_measure": "Lead-verified deliverable in COE Hub + >= 80% course completion",
+                "objective": f"Close primary gap: {top_gap_skill}",
+                "action": f"Deliver 1 sprint task involving {top_gap_skill} paired with reviewer feedback and complete '{next_itr_title}'",
+                "expected_outcome": f"Demonstrated +1 level progress in {top_gap_skill} by next review",
+                "success_measure": "Reviewer-verified COE Hub deliverable + >= 80% course completion",
             },
             {
                 "priority": "2 – High",
-                "objective": "Sustain sprint delivery & DSR consistency",
-                "action": "Maintain >= 80% on-time task closure and submit daily DSRs with clear outcomes/blockers",
-                "expected_outcome": "Predictable sprint execution and faster blocker resolution",
-                "success_measure": ">= 80% task completion rate & >= 5-day DSR streak",
+                "objective": "Sustain delivery, validation & reporting consistency",
+                "action": "Close assigned sprint tasks with clear validation notes and regular DSR updates",
+                "expected_outcome": "Predictable execution and earlier blocker visibility",
+                "success_measure": ">= 80% task closure & consistent DSR streak",
             },
             {
                 "priority": "3 – Medium",
                 "objective": "Apply mentoring guidance in active work",
-                "action": "Complete assigned MOiE Career Stretch tasks and run 1 weekly Career Chat check-in",
-                "expected_outcome": "Continuous closed-loop coaching tied to live sprint tasks",
-                "success_measure": "100% of assigned stretch drills closed + >= 4 weekly check-ins",
+                "action": "Complete assigned MOiE Career Stretch tasks and log 1 weekly Career Chat check-in",
+                "expected_outcome": "Closed-loop coaching tied directly to live sprint work",
+                "success_measure": "100% stretch tasks closed + >= 4 weekly check-ins",
             },
             {
                 "priority": "4 – Medium",
-                "objective": "Elevate QA depth & documentation quality",
-                "action": "Include crisp root-cause notes in Bugsy/COE Hub defects and peer-reviewed test cases in TestSmith",
+                "objective": "Elevate documentation & quality rigor",
+                "action": "Record crisp root-cause notes, edge cases, and handover docs on key deliverables",
                 "expected_outcome": "Higher first-pass approval rate and lower rework",
-                "success_measure": ">= 90% test-case approval & positive Lead bug-quality delta",
+                "success_measure": ">= 90% validation approval & positive quality delta",
             },
             {
                 "priority": "5 – Medium",
-                "objective": "Contribute 1 reusable QA improvement",
-                "action": "Propose 1 repeatable checklist, fixture, or workflow improvement for the team",
-                "expected_outcome": "Shift from ticket execution to proactive team impact",
-                "success_measure": "1 documented team improvement reviewed by Project Lead",
+                "objective": "Propose 1 reusable improvement",
+                "action": "Document 1 repeatable checklist, fixture, or workflow improvement for the team",
+                "expected_outcome": "Shift from task execution to proactive product/team impact",
+                "success_measure": "1 documented proposal reviewed by Lead/Manager",
             },
         ],
     }
 
-    # Section J: Manager Executive Summary (optionally enriched by Ollama)
-    subject_role = getattr(profile, "subject_role", None) or "tester"
+    # Section 10: Manager Executive Summary (10.1 Overall Assessment + 10.2 Manager Attention Required)
     llm_commentary = (
         _try_ollama_executive_commentary(
             tester_name,
@@ -1221,6 +1196,8 @@ def generate_15day_audit_report(
             comparison,
             focus_tags,
             subject_role=subject_role,
+            onboarding_tier=getattr(profile, "experience_tier", None),
+            learning_styles=list(getattr(profile, "learning_styles", None) or []),
         )
         if use_llm
         else None
@@ -1232,16 +1209,7 @@ def generate_15day_audit_report(
         f"{comparison['summary_line']} "
         f"Recommended next focus is closing the {top_gap_skill} gap and verifying iTransform progress during the 15-day pulse check-in."
     )
-    section_j = {
-        "overall_assessment": overall_assessment,
-        "commentary": llm_commentary or fallback_commentary,
-        "rationale": rationale,
-        "highlights": strengths[:3],
-        "pending_commitments": unresolved_followups or ["Complete next 15-day Lead pulse check-in"],
-        "recommended_focus": f"Focus the next 15–30 days on {top_gap_skill}, clearing active blockers, and completing '{next_itr_title}'.",
-    }
 
-    # Manager Attention Required
     review_areas = [
         {
             "title": "15-Day Delta Calibration",
@@ -1254,12 +1222,12 @@ def generate_15day_audit_report(
         },
         {
             "title": f"Skill Gap Sponsorship ({top_gap_skill})",
-            "detail": f"Allocate 1 low-risk stretch task involving {top_gap_skill} paired with a brief review.",
+            "detail": f"Create 1 low-risk stretch opportunity involving {top_gap_skill} paired with brief feedback.",
         },
         {
             "title": "Blockers & Upskilling Verification",
             "detail": (
-                f"Triage {blockers_count} active COE Hub blocker(s) and verify iTransform completions in 1 click."
+                f"Triage {blockers_count} active COE Hub blocker(s) and verify iTransform completions."
                 if blockers_count > 0
                 else f"Verify progress on {itr_total} assigned iTransform course(s) ({itr_avg_pct}% avg)."
             ),
@@ -1268,60 +1236,58 @@ def generate_15day_audit_report(
     manager_attention = {
         "review_areas": review_areas,
         "pending_commitments": unresolved_followups or ["No overdue commitments — schedule next 15-day review."],
-        "top_30d_objective": f"Demonstrate measurable improvement in {top_gap_skill} via 1 Lead-verified COE Hub deliverable and >= 80% completion of '{next_itr_title}'.",
+        "top_30d_objective": f"Demonstrate measurable improvement in {top_gap_skill} via 1 verified deliverable and >= 80% completion of '{next_itr_title}'.",
         "lead_feedback_status": (
             f"Last 15-day cycle submitted on {feedback_cycles[0].submitted_at.date().isoformat()}"
             if feedback_cycles and feedback_cycles[0].status == "submitted" and feedback_cycles[0].submitted_at
-            else "Awaiting Lead 15-day pulse check-in"
+            else "Awaiting 15-day pulse check-in"
         ),
     }
+
+    section_10 = {
+        "overall_assessment": overall_assessment,
+        "commentary": llm_commentary or fallback_commentary,
+        "rationale": rationale,
+        "recommended_focus": f"Focus the next 30 days on {top_gap_skill}, clearing active blockers, and completing '{next_itr_title}'.",
+        "manager_attention": manager_attention,
+    }
+
+    audit_gen_date = datetime.now(timezone.utc).date().isoformat()
+    evidence_coverage = (
+        f"COE Hub telemetry ({coe_ctx.get('source', 'live')}) + "
+        f"{len(user_career_msgs)} Career Chat prompt(s) + "
+        f"{itr_total} iTransform enrollment(s) · Personal Space excluded"
+    )
 
     report_payload: Dict[str, Any] = {
         "header": {
             "title": f"AI Mentoring Progress & Interaction Audit – {tester_name}",
-            "framework": "Sampath AI Mentoring Framework · MOiE 15-Day Auto-Audit",
+            "framework": "MOiE AI Mentoring Framework · Standardized 15-Day Audit",
             "trainee_name": tester_name,
             "trainee_email": user_info.get("email", ""),
+            "assigned_mentoring_agent": assigned_agent_name,
             "project_name": project_name,
             "project_code": project_code,
             "cycle_number": cycle_number,
             "reporting_period": period_label,
-            "assessment_type": "Automated 15-day evidence-based career review",
+            "audit_generation_date": audit_gen_date,
+            "evidence_coverage": evidence_coverage,
             "overall_assessment": overall_assessment,
             "prompt_version": PROMPT_VERSION,
             "subject_role": subject_role,
             "privacy_note": "Career telemetry & Career Chat only — Personal Space is strictly excluded and never queried.",
         },
-        "evidence_scope": {
-            "summary": (
-                f"This report synthesizes verified 15-day COE Hub work telemetry ({coe_ctx.get('source', 'live')}), "
-                "Lead onboarding & 15-day pulse baselines, iTransform course progress, and Career-scoped MOiE mentoring interactions."
-            ),
-            "categories": [
-                "Work telemetry evidence: Verified COE Hub tasks, DSRs, TestSmith runs, bugs, and blockers.",
-                "Conversation evidence: Dated Career-scoped MOiE mentoring threads only (Personal Space excluded).",
-                "Lead calibration evidence: 13-dimension onboarding profile and 15-day feedback cycles.",
-                "Not Assessed: Competencies lacking direct observed evidence are explicitly marked rather than assumed.",
-            ],
-            "limitations": [
-                f"Reporting window covers {period_label} (15 days).",
-                "Personal Space chats, goals, and habits are excluded by hard privacy firewall (PrivacyPolicyGuard).",
-                "Source code PR quality outside COE Hub/TestSmith is not directly audited.",
-                "Self-reported MOiE stretch tasks are distinguished from COE Hub-verified deliveries.",
-            ],
-        },
         "cycle_comparison": comparison,
         "metrics_snapshot": metrics,
-        "section_a": section_a,
-        "section_b": section_b,
-        "section_c": section_c,
-        "section_d": section_d,
-        "section_e": section_e,
-        "section_f": section_f,
-        "section_g": section_g,
-        "section_h": section_h,
-        "section_i": section_i,
-        "section_j": section_j,
+        "section_2": section_2,
+        "section_3": section_3,
+        "section_4": section_4,
+        "section_5": section_5,
+        "section_6": section_6,
+        "section_7": section_7,
+        "section_8": section_8,
+        "section_9": section_9,
+        "section_10": section_10,
         "manager_attention": manager_attention,
     }
 
@@ -1391,22 +1357,35 @@ def serialize_audit_report_full(r: MoieAuditReport) -> Dict[str, Any]:
 
 
 def render_audit_report_html(r: MoieAuditReport) -> str:
-    """Render a crisp, print/PDF-ready white-paper HTML document matching the manager audit format."""
+    """Render a crisp, print/PDF-ready white-paper HTML document matching Sections 2–10 of System Prompt v3.1."""
     rep = r.report_json or {}
     h = rep.get("header") or {}
     ev = rep.get("evidence_scope") or {}
     comp = rep.get("cycle_comparison") or {}
-    sa = rep.get("section_a") or {}
-    sb = rep.get("section_b") or {}
-    sc = rep.get("section_c") or {}
-    sd = rep.get("section_d") or {}
-    se = rep.get("section_e") or {}
-    sf = rep.get("section_f") or {}
-    sg = rep.get("section_g") or {}
-    sh = rep.get("section_h") or {}
-    si = rep.get("section_i") or {}
-    sj = rep.get("section_j") or {}
-    ma = rep.get("manager_attention") or {}
+    # Backward-compatible fallbacks for saved pre-v3.1 audit reports (excluded sections remain omitted)
+    s2 = rep.get("section_2") or rep.get("section_a") or {}
+    s3 = rep.get("section_3") or rep.get("section_c") or {}
+    s4 = rep.get("section_4") or rep.get("section_d") or {}
+    s5 = rep.get("section_5") or rep.get("section_e") or {}
+    s6 = rep.get("section_6") or rep.get("section_f") or {}
+    s7 = rep.get("section_7") or rep.get("section_g") or {}
+    s8 = rep.get("section_8") or rep.get("section_h") or {}
+    s9 = rep.get("section_9") or rep.get("section_i") or {}
+    s10 = rep.get("section_10") or rep.get("section_j") or {}
+    ma = s10.get("manager_attention") or rep.get("manager_attention") or {}
+    assigned_agent = h.get("assigned_mentoring_agent") or (
+        "MOiE Leadership Mentor (Manager Review)"
+        if h.get("subject_role") == "project_lead"
+        else "MOiE Career Mentor (Project Lead Review)"
+    )
+    audit_gen_date = h.get("audit_generation_date") or (r.generated_at.date().isoformat() if r.generated_at else r.period_end.isoformat())
+    evidence_cov = h.get("evidence_coverage") or ev.get("summary") or "Authorized COE Hub telemetry + Career Chat only (Personal Space excluded)"
+    maturity_note = s3.get("maturity_scale_note") or (
+        "L1 – Beginner (significant guidance) · L2 – Developing (regular support) · "
+        "L3 – Independent (delivers assigned work) · L4 – Proactive (identifies improvements & owns outcomes) · "
+        "L5 – Strategic (drives ecosystem-level innovation) · Not Assessed (insufficient evidence)."
+    )
+    prompt_ver = h.get("prompt_version") or "legacy"
 
     def e(val: Any) -> str:
         return html.escape(str(val if val is not None else ""))
@@ -1441,46 +1420,38 @@ def render_audit_report_html(r: MoieAuditReport) -> str:
             "</div>"
         )
 
-    sec_a_tbl = table_html(
+    sec_2_tbl = table_html(
         ["Metric", "Observation"],
-        [[e(row["metric"]), e(row["observation"])] for row in (sa.get("summary_table") or [])],
+        [[e(row["metric"]), e(row["observation"])] for row in (s2.get("summary_table") or [])],
     )
-    sec_b_tbl = table_html(
-        ["Mentoring Recommendation", "Trainee's Response", "Action Taken", "Current Status", "Evidence"],
-        [[e(x["recommendation"]), e(x["response"]), e(x["action_taken"]), e(x["status"]), e(x["evidence"])] for x in (sb.get("rows") or [])],
-    )
-    sec_c_tbl = table_html(
-        ["Competency", "Initial Evidence", "Latest Evidence", "Current Maturity", "Change", "Progress"],
+    sec_3_tbl = table_html(
+        ["Competency", "Initial Evidence", "Latest Evidence", "Current Maturity (L1–L5)", "Progress"],
         [
             [
                 e(x["competency"]),
                 e(x["initial_evidence"]),
                 e(x["latest_evidence"]),
                 e(x["current_maturity"]),
-                delta_pill(
-                    x.get("direction", "same"),
-                    f"+{x['delta']}" if (x.get("delta") or 0) > 0 else (str(x["delta"]) if (x.get("delta") or 0) < 0 else ("Same" if x.get("delta") == 0 else "Baseline")),
-                ),
                 e(x["progress"]),
             ]
-            for x in (sc.get("competencies") or [])
+            for x in (s3.get("competencies") or [])
         ],
     )
-    sec_d_tbl = table_html(
+    sec_4_tbl = table_html(
         ["Task / Activity", "Commitment", "Latest Update", "Validation Status", "Pending Action"],
-        [[e(x["task"]), e(x["commitment"]), e(x["latest_update"]), e(x["validation_status"]), e(x["pending_action"])] for x in (sd.get("rows") or [])],
+        [[e(x["task"]), e(x["commitment"]), e(x["latest_update"]), e(x["validation_status"]), e(x["pending_action"])] for x in (s4.get("rows") or [])],
     )
-    sec_e_tbl = table_html(
+    sec_5_tbl = table_html(
         ["Innovation / Proposal", "Problem Addressed", "Expected Value", "Current Status", "Demonstrated Impact"],
-        [[e(x["proposal"]), e(x["problem"]), e(x["expected_value"]), e(x["status"]), e(x["impact"])] for x in (se.get("rows") or [])],
+        [[e(x["proposal"]), e(x["problem"]), e(x["expected_value"]), e(x["status"]), e(x["impact"])] for x in (s5.get("rows") or [])],
     )
-    sec_h_tbl = table_html(
+    sec_8_tbl = table_html(
         ["Risk", "Evidence", "Recommended Response"],
-        [[e(x["risk"]), e(x["evidence"]), e(x["response"])] for x in (sh.get("execution_risks") or [])],
+        [[e(x["risk"]), e(x["evidence"]), e(x["response"])] for x in (s8.get("execution_risks") or [])],
     )
-    sec_i_tbl = table_html(
+    sec_9_tbl = table_html(
         ["Priority", "Development Objective", "Recommended Action", "Expected Outcome", "Success Measure"],
-        [[e(x["priority"]), e(x["objective"]), e(x["action"]), e(x["expected_outcome"]), e(x["success_measure"])] for x in (si.get("objectives") or [])],
+        [[e(x["priority"]), e(x["objective"]), e(x["action"]), e(x["expected_outcome"]), e(x["success_measure"])] for x in (s9.get("objectives") or [])],
     )
 
     def ul(items: List[str]) -> str:
@@ -1501,9 +1472,10 @@ def render_audit_report_html(r: MoieAuditReport) -> str:
   .toolbar {{ max-width: 900px; margin: 0 auto 14px; display: flex; justify-content: flex-end; gap: 10px; }}
   .print-btn {{ background: #111827; color: #fff; border: none; padding: 9px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 13px; }}
   h1 {{ font-size: 22px; margin: 0 0 12px; color: #0f172a; }}
-  h2 {{ font-size: 14.5px; text-transform: uppercase; letter-spacing: 0.04em; color: #0f172a; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 5px; margin: 28px 0 12px; page-break-after: avoid; }}
+  h2 {{ font-size: 14.5px; text-transform: uppercase; letter-spacing: 0.04em; color: #0f172a; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 5px; margin: 28px 0 10px; page-break-after: avoid; }}
+  h3 {{ font-size: 13px; color: #1e293b; margin: 14px 0 6px; }}
   h4 {{ margin: 0 0 8px; font-size: 13px; }}
-  .meta {{ font-size: 13px; line-height: 1.7; border-bottom: 2px solid #94a3b8; padding-bottom: 14px; margin-bottom: 20px; }}
+  .meta {{ font-size: 13px; line-height: 1.75; border-bottom: 2px solid #94a3b8; padding-bottom: 14px; margin-bottom: 20px; }}
   .privacy {{ display: inline-block; background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; margin-top: 6px; }}
   table {{ width: 100%; border-collapse: collapse; margin: 10px 0 16px; font-size: 12.2px; }}
   th {{ text-align: left; background: #f1f5f9; color: #0f172a; padding: 8px 9px; border-bottom: 1.5px solid #cbd5e1; font-weight: 700; }}
@@ -1533,79 +1505,79 @@ def render_audit_report_html(r: MoieAuditReport) -> str:
   <div class="doc">
     <h1>{e(h.get('title'))}</h1>
     <div class="meta">
-      <div><b>Manager Review:</b> {e(h.get('framework'))}</div>
-      <div><b>Trainee:</b> {e(h.get('trainee_name'))} · <b>Project:</b> {e(h.get('project_name'))} ({e(h.get('project_code'))})</div>
-      <div><b>Audit Cycle:</b> Cycle #{e(h.get('cycle_number'))} · <b>Reporting Period:</b> {e(h.get('reporting_period'))}</div>
-      <div><b>Assessment Type:</b> {e(h.get('assessment_type'))}</div>
-      <div><b>Overall Assessment:</b> <b>{e(h.get('overall_assessment'))}</b></div>
+      <div><b>Trainee Name:</b> {e(h.get('trainee_name'))} · <b>Project:</b> {e(h.get('project_name'))} ({e(h.get('project_code'))})</div>
+      <div><b>Assigned Mentoring Agent:</b> {e(assigned_agent)}</div>
+      <div><b>Reporting Period:</b> {e(h.get('reporting_period'))} (Cycle #{e(h.get('cycle_number'))}) · <b>Audit Generation Date:</b> {e(audit_gen_date)}</div>
+      <div><b>Evidence Coverage:</b> {e(evidence_cov)}</div>
+      <div><b>Overall Assessment:</b> <b>{e(h.get('overall_assessment'))}</b> · <b>Prompt Version:</b> v{e(prompt_ver)}</div>
       <span class="privacy">✓ {e(h.get('privacy_note'))}</span>
     </div>
 
     <h2>15-Day Cycle Comparison — What Improved vs. What Decreased</h2>
     {comp_block}
 
-    <h2>Evidence and Reporting Scope</h2>
-    <p>{e(ev.get('summary'))}</p>
-    {ul(ev.get('categories') or [])}
-    <p><b>Reporting Limitations:</b></p>
-    {ul(ev.get('limitations') or [])}
+    <h2>2. INTERACTION AND ENGAGEMENT ANALYSIS</h2>
+    <p>{e(s2.get('observations'))}</p>
+    <h3>Interaction Summary</h3>
+    {sec_2_tbl}
 
-    <h2>SECTION A – INTERACTION AND ENGAGEMENT ANALYSIS</h2>
-    <p>{e(sa.get('observations'))}</p>
-    {sec_a_tbl}
+    <h2>3. COMPETENCY DEVELOPMENT ASSESSMENT</h2>
+    <h3>3.3 Competency Maturity Matrix</h3>
+    {sec_3_tbl}
+    <p><b>Maturity Scale:</b> {e(maturity_note)}</p>
+    <p><b>Interpretation:</b> {e(s3.get('interpretation'))}</p>
 
-    <h2>SECTION B – MENTORING GUIDANCE ADOPTION</h2>
-    {sec_b_tbl}
-    <p><b>Positive Evidence:</b></p>{ul(sb.get('positive_evidence') or [])}
-    <p><b>Evidence Gaps:</b></p>{ul(sb.get('evidence_gaps') or [])}
+    <h2>4. TASK OWNERSHIP AND EXECUTION</h2>
+    <h3>4.1 Task Progress and Accountability</h3>
+    {sec_4_tbl}
+    <p><b>Execution Assessment:</b> {e(s4.get('assessment'))}</p>
 
-    <h2>SECTION C – TECHNICAL AND PROFESSIONAL DEVELOPMENT</h2>
-    {sec_c_tbl}
-    <p><b>Development Interpretation:</b> {e(sc.get('interpretation'))}</p>
+    <h2>5. INNOVATION AND PRODUCT CONTRIBUTION</h2>
+    {sec_5_tbl}
 
-    <h2>SECTION D – TASK OWNERSHIP AND EXECUTION</h2>
-    {sec_d_tbl}
-    <p><b>Task Execution Assessment:</b> {e(sd.get('assessment'))}</p>
+    <h2>6. LEARNING AND KNOWLEDGE APPLICATION</h2>
+    <h3>6.1 Learning and Practical Application</h3>
+    <p><b>Technical concepts explored:</b> {e(', '.join(s6.get('technical_concepts_explored') or s6.get('concepts_explored') or []) or 'Not Available')}</p>
+    <p><b>New tools, technologies, and frameworks learned:</b> {e(', '.join(s6.get('tools_and_frameworks_learned') or []) or 'Not Available')}</p>
+    <p><b>Knowledge gained through mentoring interactions:</b> {e(s6.get('mentoring_knowledge_gained') or 'Not Available (click Refresh Current Audit to populate)')}</p>
+    <p><b>Practical application in project activities:</b></p>{ul(s6.get('practical_application') or [])}
+    <p><b>Technical challenges discussed and resolved:</b></p>{ul(s6.get('technical_challenges_resolved') or ['Not Available'])}
+    <p><b>Areas requiring repeated guidance:</b></p>{ul(s6.get('areas_requiring_repeated_guidance') or s6.get('further_learning') or [])}
 
-    <h2>SECTION E – INNOVATION AND PRODUCT CONTRIBUTION</h2>
-    {sec_e_tbl}
+    <h2>7. MENTORING EFFECTIVENESS</h2>
+    <h3>7.1 Effectiveness of Mentoring</h3>
+    {ul(s7.get('effectiveness') or s7.get('doing_well') or [])}
+    <h3>7.2 Mentoring Improvement Opportunities</h3>
+    {ul(s7.get('improvement_opportunities') or s7.get('adjustments') or [])}
 
-    <h2>SECTION F – LEARNING AND KNOWLEDGE APPLICATION</h2>
-    <p><b>Concepts Explored:</b> {e(', '.join(sf.get('concepts_explored') or []) or 'None recorded')}</p>
-    <p><b>Practical Application:</b></p>{ul(sf.get('practical_application') or [])}
-    <p><b>Areas Requiring Further Learning:</b></p>{ul(sf.get('further_learning') or [])}
+    <h2>8. DEVELOPMENT GAPS AND EXECUTION RISKS</h2>
+    <h3>8.2 Development Opportunities</h3>
+    {ul(s8.get('development_opportunities') or s8.get('opportunities') or [])}
+    <h3>8.3 Execution and Engagement Risks</h3>
+    {sec_8_tbl}
+    <p><b>Engagement Note:</b> {e(s8.get('engagement_risk'))}</p>
 
-    <h2>SECTION G – MENTORING EFFECTIVENESS</h2>
-    <p><b>What the Mentoring Agent Is Doing Well:</b></p>{ul(sg.get('doing_well') or [])}
-    <p><b>Where Effectiveness Is Not Yet Demonstrated:</b></p>{ul(sg.get('gaps') or [])}
-    <p><b>Recommended Adjustments:</b></p>{ul(sg.get('adjustments') or [])}
+    <h2>9. NEXT 30-DAY DEVELOPMENT PLAN</h2>
+    <h3>9.3 Development Action Plan</h3>
+    <p><b>Plan Window:</b> {e(s9.get('period'))}</p>
+    {sec_9_tbl}
 
-    <h2>SECTION H – STRENGTHS, DEVELOPMENT GAPS AND RISKS</h2>
-    <p><b>Demonstrated Strengths:</b></p>{ul(sh.get('strengths') or [])}
-    <p><b>Development Opportunities:</b></p>{ul(sh.get('opportunities') or [])}
-    {sec_h_tbl}
-    <p><b>Engagement Assessment:</b> {e(sh.get('engagement_risk'))}</p>
-    <p><b>Potential:</b> {e(sh.get('potential'))}</p>
-
-    <h2>SECTION I – NEXT 30-DAY DEVELOPMENT PLAN</h2>
-    <p><b>Plan Window:</b> {e(si.get('period'))}</p>
-    {sec_i_tbl}
-
-    <h2>SECTION J – MANAGER EXECUTIVE SUMMARY</h2>
+    <h2>10. MANAGER EXECUTIVE SUMMARY</h2>
+    <h3>10.1 Overall Assessment</h3>
     <div class="exec-box">
-      <div><b>Overall Assessment: {e(sj.get('overall_assessment'))}</b></div>
-      <p>{e(sj.get('commentary'))}</p>
-      <div><b>Rationale:</b> {e(sj.get('rationale'))}</div>
+      <div><b>Overall Assessment: {e(s10.get('overall_assessment'))}</b></div>
+      <p>{e(s10.get('commentary'))}</p>
+      <div><b>Rationale:</b> {e(s10.get('rationale'))}</div>
     </div>
-    <p><b>Recommended Focus (Next 30 Days):</b> {e(sj.get('recommended_focus'))}</p>
+    <p><b>Recommended Focus:</b> {e(s10.get('recommended_focus'))}</p>
 
-    <h2>MANAGER ATTENTION REQUIRED</h2>
-    <p><b>Three Most Important Areas to Review:</b></p>
+    <h3>10.2 Manager Attention Required</h3>
+    <p><b>1. Three Most Important Areas Requiring Manager Attention:</b></p>
     {review_ol}
-    <p><b>Pending Commitments Requiring Follow-Up:</b></p>
+    <p><b>2. Pending Commitments Requiring Follow-Up:</b></p>
     {ul(ma.get('pending_commitments') or [])}
-    <p><b>Single Highest-Priority Development Objective (Next 30 Days):</b> {e(ma.get('top_30d_objective'))}</p>
-    <p><b>Lead Feedback Status:</b> {e(ma.get('lead_feedback_status'))}</p>
+    <p><b>3. Highest-Priority Development Objective (Next 30 Days):</b> {e(ma.get('top_30d_objective'))}</p>
+    <p><b>Feedback Status:</b> {e(ma.get('lead_feedback_status'))}</p>
   </div>
 </body>
 </html>"""

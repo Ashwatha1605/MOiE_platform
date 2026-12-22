@@ -608,6 +608,7 @@ export default function OnboardingModal({ testerId, projectId, onClose, onSubmit
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (step < 3 || submitting) return;
     setSubmitting(true);
     setError("");
     try {
@@ -963,11 +964,26 @@ export default function OnboardingModal({ testerId, projectId, onClose, onSubmit
 
           <div className="ob-actions">
             {step < 3 ? (
-              <button type="button" className="btn btn-primary" onClick={() => setStep(step + 1)} disabled={loading}>
+              <button
+                key="next-stage"
+                type="button"
+                className="btn btn-primary"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setStep((s) => Math.min(3, s + 1));
+                }}
+                disabled={loading}
+              >
                 Next Stage <ArrowRight size={14} />
               </button>
             ) : (
-              <button type="submit" className="btn btn-emerald" disabled={loading || submitting}>
+              <button
+                key="submit-onboarding"
+                type="submit"
+                className="btn btn-emerald"
+                disabled={loading || submitting}
+              >
                 <Sparkles size={15} />
                 {submitting ? "Initializing..." : "Submit & Unlock Career Agent"}
               </button>

@@ -245,17 +245,16 @@ export default function AuditReportView({ testerId, testerName, projectId, onOpe
   const rep = active?.report || null;
   const h = rep?.header || {};
   const comp = rep?.cycle_comparison || {};
-  const sa = rep?.section_a || {};
-  const sb = rep?.section_b || {};
-  const sc = rep?.section_c || {};
-  const sd = rep?.section_d || {};
-  const se = rep?.section_e || {};
-  const sf = rep?.section_f || {};
-  const sg = rep?.section_g || {};
-  const sh = rep?.section_h || {};
-  const si = rep?.section_i || {};
-  const sj = rep?.section_j || {};
-  const ma = rep?.manager_attention || {};
+  const s2 = rep?.section_2 || rep?.section_a || {};
+  const s3 = rep?.section_3 || rep?.section_c || {};
+  const s4 = rep?.section_4 || rep?.section_d || {};
+  const s5 = rep?.section_5 || rep?.section_e || {};
+  const s6 = rep?.section_6 || rep?.section_f || {};
+  const s7 = rep?.section_7 || rep?.section_g || {};
+  const s8 = rep?.section_8 || rep?.section_h || {};
+  const s9 = rep?.section_9 || rep?.section_i || {};
+  const s10 = rep?.section_10 || rep?.section_j || {};
+  const ma = s10?.manager_attention || rep?.manager_attention || {};
 
   return (
     <div className="stack-lg">
@@ -346,7 +345,7 @@ export default function AuditReportView({ testerId, testerName, projectId, onOpe
       {!active || !rep ? (
         <Panel tone="slate">
           <Empty icon={FileText} title="No 15-Day Audit Report generated yet" tone="violet">
-            MOiE auto-generates an evidence-based 15-Day AI Mentoring Audit Report (Sections A–J + Improved ↑ / Decreased ↓ comparison)
+            MOiE auto-generates a standardized 15-Day AI Mentoring Audit Report (Sections 2–10 + Improved ↑ / Decreased ↓ comparison)
             when each 15-day cycle is due — or click <b>Generate 15-Day Audit</b> above to generate one right now.
           </Empty>
         </Panel>
@@ -363,9 +362,15 @@ export default function AuditReportView({ testerId, testerName, projectId, onOpe
               </div>
               <h2 style={{ margin: "4px 0 0", fontSize: 21, fontWeight: 800 }}>{h.title}</h2>
               <div className="t-small">
-                <b>{h.framework}</b> · Project: <b>{h.project_name}</b> ({h.project_code}) · Generated{" "}
-                {active.generated_by === "scheduler_15d" ? "automatically (15-day schedule)" : "on demand by Lead"}
+                <b>Assigned Mentoring Agent:</b> {h.assigned_mentoring_agent || "MOiE Career Mentor"} ·{" "}
+                <b>Project:</b> {h.project_name} ({h.project_code}) ·{" "}
+                <b>Audit Date:</b> {h.audit_generation_date || active.period_end}
               </div>
+              {h.evidence_coverage && (
+                <div className="t-small" style={{ opacity: 0.85 }}>
+                  <b>Evidence Coverage:</b> {h.evidence_coverage}
+                </div>
+              )}
             </div>
           </Panel>
 
@@ -447,21 +452,21 @@ export default function AuditReportView({ testerId, testerName, projectId, onOpe
             )}
           </Panel>
 
-          {/* Section J (Executive Summary) + Manager Attention Required right near top for fast Lead review */}
+          {/* 10. Manager Executive Summary (10.1 + 10.2) right near top for fast Lead/Manager review */}
           <div className="grid-2">
             <Panel tone="violet">
-              <PanelHead eyebrow="Section J" title="Manager Executive Summary" tools={<Tag tone={assessmentTone(sj.overall_assessment)}>{sj.overall_assessment}</Tag>} />
-              <p className="t-body" style={{ margin: 0, lineHeight: 1.65 }}>{sj.commentary}</p>
+              <PanelHead eyebrow="Section 10.1" title="Overall Assessment" tools={<Tag tone={assessmentTone(s10.overall_assessment)}>{s10.overall_assessment}</Tag>} />
+              <p className="t-body" style={{ margin: 0, lineHeight: 1.65 }}>{s10.commentary}</p>
               <div className="t-small" style={{ marginTop: 10 }}>
-                <b>Rationale:</b> {sj.rationale}
+                <b>Rationale:</b> {s10.rationale}
               </div>
               <div className="t-small" style={{ marginTop: 6 }}>
-                <b>Recommended Focus:</b> {sj.recommended_focus}
+                <b>Recommended Focus:</b> {s10.recommended_focus}
               </div>
             </Panel>
 
             <Panel tone="amber">
-              <PanelHead eyebrow="Action items" title="Manager Attention Required" tools={<Tag tone="amber" icon={AlertTriangle}>Lead Review</Tag>} />
+              <PanelHead eyebrow="Section 10.2" title="Manager Attention Required" tools={<Tag tone="amber" icon={AlertTriangle}>Review</Tag>} />
               <ol className="bullets" style={{ margin: "0 0 10px", paddingLeft: 18 }}>
                 {(ma.review_areas || []).map((a, idx) => (
                   <li key={idx}>
@@ -469,139 +474,136 @@ export default function AuditReportView({ testerId, testerName, projectId, onOpe
                   </li>
                 ))}
               </ol>
+              <div className="t-small" style={{ marginBottom: 6 }}>
+                <b>Pending Commitments:</b> {(ma.pending_commitments || []).join("; ") || "None"}
+              </div>
               <div className="t-small">
-                <b>Single Highest-Priority 30-Day Objective:</b> {ma.top_30d_objective}
+                <b>Highest-Priority 30-Day Objective:</b> {ma.top_30d_objective}
               </div>
             </Panel>
           </div>
 
-          {/* Section A */}
+          {/* Section 2: Interaction & Engagement Analysis */}
           <Panel tone="cyan">
-            <PanelHead eyebrow="Section A" title="Interaction & Engagement Analysis" />
-            <p className="t-body" style={{ margin: "0 0 12px", lineHeight: 1.6 }}>{sa.observations}</p>
+            <PanelHead eyebrow="Section 2" title="Interaction and Engagement Analysis" />
+            <p className="t-body" style={{ margin: "0 0 12px", lineHeight: 1.6 }}>{s2.observations}</p>
             <AuditTable
               columns={["Metric", "Observation"]}
-              rows={(sa.summary_table || []).map((r) => [r.metric, r.observation])}
+              rows={(s2.summary_table || []).map((r) => [r.metric, r.observation])}
             />
           </Panel>
 
-          {/* Section B */}
-          <Panel tone="emerald">
-            <PanelHead eyebrow="Section B" title="Mentoring Guidance Adoption" />
-            <AuditTable
-              columns={["Mentoring Recommendation", "Response", "Action Taken", "Status", "Evidence"]}
-              rows={(sb.rows || []).map((r) => [r.recommendation, r.response, r.action_taken, r.status, r.evidence])}
-            />
-          </Panel>
-
-          {/* Section C */}
+          {/* Section 3.3: Competency Maturity Matrix */}
           <Panel tone="violet">
-            <PanelHead eyebrow="Section C" title="Technical & Professional Development (L1–L5)" sub={sc.interpretation} />
+            <PanelHead eyebrow="Section 3.3" title="Competency Maturity Matrix (L1–L5)" sub={s3.maturity_scale_note || s3.interpretation} />
             <AuditTable
-              columns={["Competency", "Initial Evidence", "Latest Evidence", "Current Maturity", "Change", "Progress"]}
-              rows={(sc.competencies || []).map((c) => [
+              columns={["Competency", "Initial Evidence", "Latest Evidence", "Current Maturity (L1–L5)", "Progress"]}
+              rows={(s3.competencies || []).map((c) => [
                 c.competency,
                 c.initial_evidence,
                 c.latest_evidence,
                 c.current_maturity,
-                <DeltaTag
-                  key={c.competency}
-                  direction={c.direction}
-                  label={
-                    (c.delta || 0) > 0
-                      ? `+${c.delta}`
-                      : (c.delta || 0) < 0
-                      ? `${c.delta}`
-                      : c.delta === 0
-                      ? "Same"
-                      : "Baseline"
-                  }
-                />,
                 c.progress,
               ])}
             />
           </Panel>
 
-          {/* Section D */}
+          {/* Section 4.1: Task Progress and Accountability */}
           <Panel tone="cyan">
-            <PanelHead eyebrow="Section D" title="Task Ownership & Execution" sub={sd.assessment} />
+            <PanelHead eyebrow="Section 4.1" title="Task Progress and Accountability" sub={s4.assessment} />
             <AuditTable
               columns={["Task / Activity", "Commitment", "Latest Update", "Validation Status", "Pending Action"]}
-              rows={(sd.rows || []).map((r) => [r.task, r.commitment, r.latest_update, r.validation_status, r.pending_action])}
+              rows={(s4.rows || []).map((r) => [r.task, r.commitment, r.latest_update, r.validation_status, r.pending_action])}
             />
           </Panel>
 
-          {/* Section E & F */}
+          {/* Section 5 & Section 6.1 */}
           <div className="grid-2">
             <Panel tone="emerald">
-              <PanelHead eyebrow="Section E" title="Innovation & Product Contribution" />
+              <PanelHead eyebrow="Section 5" title="Innovation and Product Contribution" />
               <AuditTable
-                columns={["Proposal", "Status", "Impact"]}
-                rows={(se.rows || []).map((r) => [r.proposal, r.status, r.impact])}
+                columns={["Innovation / Proposal", "Problem Addressed", "Expected Value", "Current Status", "Demonstrated Impact"]}
+                rows={(s5.rows || []).map((r) => [r.proposal, r.problem, r.expected_value, r.status, r.impact])}
               />
             </Panel>
 
             <Panel tone="violet">
-              <PanelHead eyebrow="Section F" title="Learning & Knowledge Application" />
+              <PanelHead eyebrow="Section 6.1" title="Learning and Practical Application" />
               <div className="stack-sm" style={{ gap: 10 }}>
-                <div className="row-wrap" style={{ gap: 6 }}>
-                  {(sf.concepts_explored || []).map((c) => (
-                    <Tag key={c} tone="cyan">{c}</Tag>
-                  ))}
+                <div className="t-small">
+                  <b>Technical concepts explored:</b> {(s6.technical_concepts_explored || s6.concepts_explored || []).join(", ") || "Not Available"}
+                </div>
+                <div className="t-small">
+                  <b>Tools & frameworks learned:</b> {(s6.tools_and_frameworks_learned || []).join(", ") || "Not Available"}
+                </div>
+                <div className="t-small">
+                  <b>Mentoring knowledge gained:</b> {s6.mentoring_knowledge_gained || "Not Available"}
                 </div>
                 <div>
                   <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Practical Application</div>
                   <ul className="bullets">
-                    {(sf.practical_application || []).map((x, i) => <li key={i}>{x}</li>)}
+                    {(s6.practical_application || []).map((x, i) => <li key={i}>{x}</li>)}
                   </ul>
                 </div>
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Areas Requiring Further Learning</div>
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Technical Challenges Discussed & Resolved</div>
                   <ul className="bullets">
-                    {(sf.further_learning || []).map((x, i) => <li key={i}>{x}</li>)}
+                    {(s6.technical_challenges_resolved || []).map((x, i) => <li key={i}>{x}</li>)}
+                  </ul>
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Areas Requiring Repeated Guidance</div>
+                  <ul className="bullets">
+                    {(s6.areas_requiring_repeated_guidance || s6.further_learning || []).map((x, i) => <li key={i}>{x}</li>)}
                   </ul>
                 </div>
               </div>
             </Panel>
           </div>
 
-          {/* Section G & H */}
+          {/* Section 7 (7.1 + 7.2) & Section 8 (8.2 + 8.3 ONLY — no Strengths/Potential) */}
           <div className="grid-2">
             <Panel tone="slate">
-              <PanelHead eyebrow="Section G" title="Mentoring Effectiveness" />
+              <PanelHead eyebrow="Section 7" title="Mentoring Effectiveness" />
               <div className="stack-sm" style={{ gap: 10 }}>
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Doing Well</div>
-                  <ul className="bullets">{(sg.doing_well || []).map((x, i) => <li key={i}>{x}</li>)}</ul>
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>7.1 Effectiveness of Mentoring</div>
+                  <ul className="bullets">{(s7.effectiveness || s7.doing_well || []).map((x, i) => <li key={i}>{x}</li>)}</ul>
                 </div>
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Recommended Adjustments</div>
-                  <ul className="bullets">{(sg.adjustments || []).map((x, i) => <li key={i}>{x}</li>)}</ul>
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>7.2 Mentoring Improvement Opportunities</div>
+                  <ul className="bullets">{(s7.improvement_opportunities || s7.adjustments || []).map((x, i) => <li key={i}>{x}</li>)}</ul>
                 </div>
               </div>
             </Panel>
 
             <Panel tone="amber">
-              <PanelHead eyebrow="Section H" title="Strengths, Gaps & Execution Risks" />
+              <PanelHead eyebrow="Section 8" title="Development Gaps and Execution Risks" />
               <div className="stack-sm" style={{ gap: 10 }}>
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Demonstrated Strengths</div>
-                  <ul className="bullets">{(sh.strengths || []).map((x, i) => <li key={i}>{x}</li>)}</ul>
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>8.2 Development Opportunities</div>
+                  <ul className="bullets">{(s8.development_opportunities || s8.opportunities || []).map((x, i) => <li key={i}>{x}</li>)}</ul>
                 </div>
-                <AuditTable
-                  columns={["Risk", "Evidence", "Recommended Response"]}
-                  rows={(sh.execution_risks || []).map((r) => [r.risk, r.evidence, r.response])}
-                />
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>8.3 Execution and Engagement Risks</div>
+                  <AuditTable
+                    columns={["Risk", "Evidence", "Recommended Response"]}
+                    rows={(s8.execution_risks || []).map((r) => [r.risk, r.evidence, r.response])}
+                  />
+                  {s8.engagement_risk && (
+                    <div className="t-small" style={{ marginTop: 6 }}>{s8.engagement_risk}</div>
+                  )}
+                </div>
               </div>
             </Panel>
           </div>
 
-          {/* Section I: Next 30-Day Development Plan */}
+          {/* Section 9.3: Next 30-Day Development Action Plan */}
           <Panel tone="emerald">
-            <PanelHead eyebrow="Section I" title="Next 30-Day Development Plan" sub={`Plan window: ${si.period || "Next 30 days"}`} />
+            <PanelHead eyebrow="Section 9.3" title="Development Action Plan (Next 30 Days)" sub={`Plan window: ${s9.period || "Next 30 days"}`} />
             <AuditTable
               columns={["Priority", "Development Objective", "Recommended Action", "Expected Outcome", "Success Measure"]}
-              rows={(si.objectives || []).map((o) => [o.priority, o.objective, o.action, o.expected_outcome, o.success_measure])}
+              rows={(s9.objectives || []).map((o) => [o.priority, o.objective, o.action, o.expected_outcome, o.success_measure])}
             />
           </Panel>
         </>
